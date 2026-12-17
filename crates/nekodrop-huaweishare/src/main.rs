@@ -117,11 +117,17 @@ impl Host {
             files: &files,
         };
         emit("send", json!({"id":id,"state":"asking"}));
-        let progress = |done| {
-            emit(
-                "send",
-                json!({"id":id,"state":"sending","done":done,"total":total}),
-            )
+        let mut last_emit = Instant::now() - Duration::from_millis(100);
+        let mut progress = move |done| {
+            let now = Instant::now();
+            // 每 1.4KB 分片都 emit 会把管道和界面刷爆，节流到 100ms 一次
+            if now.duration_since(last_emit) >= Duration::from_millis(100) || done >= total {
+                last_emit = now;
+                emit(
+                    "send",
+                    json!({"id":id,"state":"sending","done":done,"total":total}),
+                );
+            }
         };
         match send::send(
             &job,

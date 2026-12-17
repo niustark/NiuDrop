@@ -208,6 +208,34 @@ fn open_chunk_cached(cipher: &Aes128Gcm, frame: &Frame, sequence: u32) -> io::Re
     Ok(data)
 }
 
+/// 与 seal_chunk 相同，但复用已初始化的 AES-GCM 实例，省掉每个 1.4KB 分片的密钥/表初始化开销
+fn seal_chunk_cached(
+    cipher: &Aes128Gcm,
+    file: u16,
+    sequence: u32,
+    transaction: u16,
+    flags: u8,
+    data: &[u8],
+) -> Vec<u8> {
+    let mut plain = Vec::with_capacity(8 + data.len() + 16);
+    plain.extend_from_slice(&file.to_be_bytes());
+    plain.extend_from_slice(&sequence.to_be_bytes());
+    plain.extend_from_slice(&transaction.to_be_bytes());
+    plain.extend_from_slice(data);
+    let nonce = wire::random::<12>();
+    cipher
+        .encrypt_in_place(Nonce::from_slice(&nonce), &[b'A'; 64], &mut plain)
+        .expect("in-memory encryption");
+    let mut payload = Vec::with_capacity(6 + plain.len() + 12);
+    payload.extend_from_slice(&file.to_be_bytes());
+    payload.extend_from_slice(&sequence.to_be_bytes());
+    payload.extend_from_slice(&plain);
+    payload.extend_from_slice(&nonce);
+    let mut frame = Frame::new(DATA, transaction, payload);
+    frame.flags = flags;
+    frame.pack()
+}
+
 /// 3: the last chunk of a file, 0: the first, 1: any other.
 fn chunk_flags(first: bool, last: bool) -> u8 {
     match (first, last) {
@@ -223,6 +251,7 @@ pub struct Sender {
     out: BufWriter<tokio::net::tcp::OwnedWriteHalf>,
     controls: mpsc::Receiver<io::Result<Frame>>,
     key: Key,
+    cipher: Aes128Gcm,
 }
 
 impl Sender {
@@ -249,10 +278,12 @@ impl Sender {
                 }
             }
         });
+        let cipher = Aes128Gcm::new_from_slice(&key[..16]).expect("key size");
         Ok(Self {
             out: BufWriter::with_capacity(65536, writer),
             controls,
             key,
+            cipher,
         })
     }
 
@@ -341,7 +372,7 @@ impl Sender {
             source.read_exact(&mut body[..size]).await?;
             left -= size as u64;
             let flags = chunk_flags(sequence == 0, left == 0);
-            let packet = seal_chunk(&self.key, id, sequence, 1, flags, &body[..size]);
+            let packet = seal_chunk_cached(&self.cipher, id, sequence, 1, flags, &body[..size]);
             self.write(&packet).await?;
             *bytes += size as u64;
             progress(*bytes);
