@@ -32,6 +32,26 @@ const SVG_TABLET: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 const SVG_LAPTOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="10" height="7.4" rx="1"/><path d="M1.3 12.8h13.4"/></g></svg>"##;
 const SVG_DESKTOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.6" y="2.2" width="12.8" height="8.8" rx="1.1"/><path d="M8 11v2.6M5.2 13.8h5.6"/></g></svg>"##;
 
+// ---- NekoDrop 导航/通用图标（16×16，1:1 复刻）----
+const SVG_MENU: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round"><path d="M2.6 4.2h10.8M2.6 8h10.8M2.6 11.8h10.8"/></g></svg>"##;
+const SVG_HOME: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 7.4L8 2.5l5.8 4.9v5.4c0 .6-.5 1-1 1H3.2c-.6 0-1-.4-1-1z"/><path d="M6.3 13.8V9.2h3.4v4.6"/></g></svg>"##;
+const SVG_SETTINGS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6.9 1.6h2.2l.4 1.8 1.2.7 1.8-.6 1.1 1.9-1.4 1.3v1.4l1.4 1.3-1.1 1.9-1.8-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.8.6-1.1-1.9 1.4-1.3V7.3L1.4 6l1.1-1.9 1.8.6 1.2-.7z"/><circle cx="8" cy="8" r="2"/></g></svg>"##;
+const SVG_TRANSFER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.4h11.6M10.8 2.6l2.8 2.8-2.8 2.8"/><path d="M14 10.6H2.4M5.2 7.8L2.4 10.6l2.8 2.8"/></g></svg>"##;
+const SVG_INFO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v4.1"/></g><circle cx="8" cy="4.9" r=".9" fill="#000"/></svg>"##;
+const SVG_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></g></svg>"##;
+const SVG_RECEIVED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M8 1.5v10m-4-4 4 4 4-4M3 14h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const SVG_SENT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M8 12V2m-4 4 4-4 4 4M3 14h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const SVG_COPY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.4"/><path d="M10.8 5.2V3.6c0-.8-.6-1.4-1.4-1.4H3.6c-.8 0-1.4.6-1.4 1.4v5.8c0 .8.6 1.4 1.4 1.4h1.6"/></g></svg>"##;
+const SVG_ADD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><path d="M8 2.6v10.8M2.6 8h10.8"/></g></svg>"##;
+const SVG_PASTE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.6" width="10" height="11.8" rx="1.4"/><path d="M6 2.6V1.8h4v.8M6 2.6h4v1.4H6z"/></g></svg>"##;
+
+fn nav_svg(data: &'static str, size_px: f32, color: u32) -> impl IntoElement {
+    svg()
+        .data(data.as_bytes())
+        .size(px(size_px))
+        .text_color(rgb(color))
+}
+
 /// "auto" 在 NekoDrop 里按笔记本处理
 fn host_kind(choice: &str) -> &'static str {
     match choice {
@@ -740,7 +760,7 @@ fn icon(ch: &str, size: f32, color: u32) -> impl IntoElement {
         .child(SharedString::from(ch.to_string()))
 }
 
-fn rail_item(id: (&'static str, usize), ch: &str, active: bool, cx: &mut Context<NiuDrop>, page: Page) -> impl IntoElement {
+fn rail_item(id: (&'static str, usize), svg_data: &'static str, active: bool, cx: &mut Context<NiuDrop>, page: Page) -> impl IntoElement {
     let base = div()
         .id(("rail", id.1))
         .w(px(40.))
@@ -750,13 +770,33 @@ fn rail_item(id: (&'static str, usize), ch: &str, active: bool, cx: &mut Context
         .justify_center()
         .rounded(px(10.))
         .cursor_pointer()
-        .when(active, |d| d.bg(rgb(0xf0f0f2)));
-    let fg = if active { FG } else { 0x9a9aa2 };
-    base.child(icon(ch, 17., fg))
+        .when(active, |d| d.bg(rgb(0xf0f0f2)))
+        .hover(|d| d.bg(rgb(0xf5f5f7)));
+    let fg = if active { FG } else { 0x8a8a92 };
+    base.child(nav_svg(svg_data, 18., fg))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.page = page;
             cx.notify();
         }))
+}
+
+fn chip_button_icon(id: (&'static str, usize), data: &'static str, text: &str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(("chip", id.1))
+        .h(px(30.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(0xdedee3))
+        .bg(rgb(WHITE))
+        .text_size(px(12.))
+        .text_color(rgb(0x3a3a40))
+        .cursor_pointer()
+        .child(nav_svg(data, 13., 0x4a4a52))
+        .child(SharedString::from(text.to_string()))
 }
 
 fn chip_button(id: (&'static str, usize), text: &str) -> gpui::Stateful<gpui::Div> {
@@ -903,7 +943,7 @@ impl NiuDrop {
                         .rounded(px(6.))
                         .cursor_pointer()
                         .hover(|d| d.bg(rgb(0xf0f0f2)))
-                        .child(icon("≡", 16., 0x6f6f77))
+                        .child(nav_svg(SVG_MENU, 17., 0x6f6f77))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.rail_open = true;
                             cx.notify();
@@ -936,7 +976,7 @@ impl NiuDrop {
                     )),
             )
             .child(div().flex_grow(1.).h(px(1.)))
-            .child(icon("✕", 13., 0x6f6f77))
+            .child(nav_svg(SVG_CLOSE, 13., 0x6f6f77))
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -964,19 +1004,19 @@ impl NiuDrop {
                     .rounded(px(10.))
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(0xf0f0f2)))
-                    .child(icon("≡", 17., 0x6f6f77))
+                    .child(nav_svg(SVG_MENU, 18., 0x6f6f77))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rail_open = false;
                         cx.notify();
                     })),
             )
             .child(div().w(px(26.)).h(px(1.)).bg(rgb(0xe6e6ec)).my(px(2.)))
-            .child(rail_item(("h", 0), "⌂", self.page == Page::Home, cx, Page::Home))
-            .child(rail_item(("t", 1), "⇄", self.page == Page::Transfer, cx, Page::Transfer))
-            .child(rail_item(("g", 2), "⚙", self.page == Page::General, cx, Page::General))
+            .child(rail_item(("h", 0), SVG_HOME, self.page == Page::Home, cx, Page::Home))
+            .child(rail_item(("t", 1), SVG_TRANSFER, self.page == Page::Transfer, cx, Page::Transfer))
+            .child(rail_item(("g", 2), SVG_SETTINGS, self.page == Page::General, cx, Page::General))
             .child(div().flex_grow(1.).h(px(1.)))
             .child(div().w(px(26.)).h(px(1.)).bg(rgb(0xe6e6ec)).mb(px(2.)))
-            .child(rail_item(("a", 3), "ⓘ", self.page == Page::About, cx, Page::About))
+            .child(rail_item(("a", 3), SVG_INFO, self.page == Page::About, cx, Page::About))
     }
 
     fn home_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1292,7 +1332,7 @@ impl NiuDrop {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon("↓", 15., 0x4a4a52)),
+                    .child(nav_svg(SVG_RECEIVED, 16., 0x4a4a52)),
             )
             .child(
                 div()
@@ -1316,7 +1356,7 @@ impl NiuDrop {
                     ),
             )
             .child(
-                chip_button(("addfiles", 1), "+ 添加文件").on_click(cx.listener(
+                chip_button_icon(("addfiles", 1), SVG_ADD, "添加文件").on_click(cx.listener(
                     |this, _, _, cx| {
                         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
                             files: true,
@@ -1339,7 +1379,7 @@ impl NiuDrop {
                 )),
             )
             .child(
-                chip_button(("paste", 2), "粘贴").on_click(cx.listener(|this, _, _, cx| {
+                chip_button_icon(("paste", 2), SVG_PASTE, "粘贴").on_click(cx.listener(|this, _, _, cx| {
                     let mut files: Vec<String> = Vec::new();
                     if let Some(item) = cx.read_from_clipboard() {
                         for e in item.entries {
@@ -1469,7 +1509,7 @@ impl NiuDrop {
                     .flex_row()
                     .items_center()
                     .gap(px(8.))
-                    .child(icon(if is_recv { "↓" } else { "↑" }, 13., 0x5a5a62))
+                    .child(nav_svg(if is_recv { SVG_RECEIVED } else { SVG_SENT }, 14., 0x5a5a62))
                     .child(
                         div()
                             .flex_grow(1.)
@@ -1495,7 +1535,7 @@ impl NiuDrop {
                             .border_color(rgb(0xdedee3))
                             .bg(rgb(WHITE))
                             .cursor_pointer()
-                            .child(icon("⧉", 13., 0x4a4a52))
+                            .child(nav_svg(SVG_COPY, 14., 0x4a4a52))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                     path_copy.clone(),
