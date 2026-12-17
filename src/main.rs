@@ -117,6 +117,10 @@ struct Settings {
     auto_accept: String,
     /// 始终允许的设备（peer id 列表）
     always_allow: Vec<String>,
+    /// 收到文件后：自动复制收到的文本
+    copy_received_text: bool,
+    /// 收到文件后：保留文件时间
+    keep_file_time: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -132,6 +136,8 @@ impl Default for Settings {
             default_devices: Vec::new(),
             auto_accept: "off".into(),
             always_allow: Vec::new(),
+            copy_received_text: false,
+            keep_file_time: false,
         }
     }
 }
@@ -573,6 +579,24 @@ impl NiuDrop {
                             .join(n)
                             .to_string_lossy()
                             .to_string();
+                        // 自动复制收到的文本：收到纯文本文件时写入剪贴板
+                        if self.settings.copy_received_text {
+                            let ext = std::path::Path::new(n.as_str())
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .map(|e| e.to_ascii_lowercase());
+                            if matches!(ext.as_deref(), Some("txt" | "text" | "md" | "log")) {
+                                if let Ok(meta) = std::fs::metadata(&full) {
+                                    if meta.len() <= 512 * 1024 {
+                                        if let Ok(text) = std::fs::read_to_string(&full) {
+                                            cx.write_to_clipboard(
+                                                gpui::ClipboardItem::new_string(text),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         self.history.insert(
                             0,
                             HistItem {
@@ -1587,6 +1611,8 @@ impl NiuDrop {
         let ip = self.ip.map(|i| i.to_string()).unwrap_or_else(|| "无".into());
         let mi_account = xiaomi_account_label();
         let auto_accept = self.settings.auto_accept.clone();
+        let copy_received_text = self.settings.copy_received_text;
+        let keep_file_time = self.settings.keep_file_time;
         let always_allow = self.settings.always_allow.clone();
         let mut col = div()
             .id("transfer-scroll")
@@ -1891,6 +1917,91 @@ impl NiuDrop {
             allow_card = allow_card.child(list);
         }
         col = col.child(allow_card);
+
+        // 收到文件后
+        fn after_row(
+            id: &'static str,
+            title: &'static str,
+            desc: &'static str,
+            on: bool,
+        ) -> gpui::Stateful<gpui::Div> {
+            div()
+                .id(id)
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(FG))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(MUTED))
+                                .child(desc),
+                        ),
+                )
+                .child(toggle_switch(on))
+        }
+        let copy_text_row = after_row(
+            "after-copy-text",
+            "自动复制收到的文本",
+            "纯文本或备忘录会覆盖剪贴板中的内容。",
+            copy_received_text,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.settings.copy_received_text = !this.settings.copy_received_text;
+            save_settings(&this.settings);
+            cx.notify();
+        }));
+        let keep_time_row = after_row(
+            "after-keep-time",
+            "保留文件时间",
+            "收发时保留创建、修改和访问时间。只有一个时间时，三项都用它。",
+            keep_file_time,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.settings.keep_file_time = !this.settings.keep_file_time;
+            save_settings(&this.settings);
+            cx.notify();
+        }));
+        col = col.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgb(LINE))
+                .bg(rgb(WHITE))
+                .px(px(14.))
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FG))
+                        .child("收到文件后"),
+                )
+                .child(copy_text_row)
+                .child(keep_time_row),
+        );
         col
     }
 
@@ -3077,7 +3188,7 @@ impl Render for FloatView {
                     .rounded_full()
                     .bg(rgb(SOFT))
                     .border_1()
-                    .border_color(rgb(0xcfe7cf))
+                    .border_color(rgb(0xe2e2e7))
                     .child(div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(CHARCOAL)))
                     .child(
                         div()
@@ -3095,9 +3206,9 @@ mod winfloat {
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, SWP_NOACTIVATE,
-        SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, SW_HIDE, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST,
+        SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        SW_HIDE, WS_BORDER, WS_DLGFRAME, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     pub fn hwnd_of(window: &gpui::Window) -> Option<isize> {
@@ -3111,11 +3222,20 @@ mod winfloat {
 
     pub fn setup(hwnd: isize) {
         unsafe {
+            // 去掉窗口矩形边框，避免透明圆角外露出方框
+            let style = GetWindowLongPtrW(hwnd as HWND, GWL_STYLE);
+            SetWindowLongPtrW(
+                hwnd as HWND,
+                GWL_STYLE,
+                style & !(WS_BORDER as isize) & !(WS_DLGFRAME as isize),
+            );
             let ex = GetWindowLongPtrW(hwnd as HWND, GWL_EXSTYLE);
             SetWindowLongPtrW(
                 hwnd as HWND,
                 GWL_EXSTYLE,
-                ex | WS_EX_TOOLWINDOW as isize | WS_EX_NOACTIVATE as isize,
+                (ex & !(0x00000100isize) & !(0x00000200isize) & !(0x00020000isize))
+                    | WS_EX_TOOLWINDOW as isize
+                    | WS_EX_NOACTIVATE as isize,
             );
         }
     }
@@ -3156,6 +3276,19 @@ mod winfloat {
                 "bottom" => (cx_, work.bottom - gap - h),
                 _ => (work.right - gap - w, cy),
             };
+            // 将窗口本身裁成圆角，四个角彻底透明，不会露出矩形窗口边
+            let radius = (26.0 * scale).round() as i32;
+            let rgn = windows_sys::Win32::Graphics::Gdi::CreateRoundRectRgn(
+                0,
+                0,
+                w + 1,
+                h + 1,
+                radius * 2,
+                radius * 2,
+            );
+            if !rgn.is_null() {
+                windows_sys::Win32::Graphics::Gdi::SetWindowRgn(hwnd as HWND, rgn, 1);
+            }
             SetWindowPos(
                 hwnd as HWND,
                 HWND_TOPMOST,
