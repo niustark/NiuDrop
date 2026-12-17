@@ -2060,6 +2060,7 @@ impl NiuDrop {
         let icon_choice = self.settings.device_icon.clone();
         let show_speed = self.settings.show_speed;
         let drag_float = self.settings.drag_float;
+        let edge_now = self.settings.dock_edge.clone();
                 let defaults = self.settings.default_devices.clone();
 
         // 可添加的默认发送设备：已发现且尚未加入默认列表的
@@ -2319,6 +2320,59 @@ impl NiuDrop {
                             })),
                     ),
             );
+        if drag_float {
+            let mut edges = div()
+                .flex()
+                .flex_row()
+                .gap(px(2.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(0xdedee3))
+                .bg(rgb(0xfafafb))
+                .p(px(2.));
+            for (i, (side, label)) in [("right", "右侧"), ("left", "左侧"), ("top", "顶部"), ("bottom", "底部")]
+                .into_iter()
+                .enumerate()
+            {
+                let active = edge_now == side;
+                edges = edges.child(segment(("ce", i), label, active, None).on_click(cx.listener(
+                    move |this, _, _window, cx| {
+                        this.settings.dock_edge = side.to_string();
+                        save_settings(&this.settings);
+                        cx.notify();
+                    },
+                )));
+            }
+            float_col = float_col.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_grow(1.)
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(0x3a3a40))
+                                    .child("默认停靠位置"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(MUTED))
+                                    .w_full()
+                                    .child("拖动悬浮窗后会记住新位置。"),
+                            ),
+                    )
+                    .child(edges),
+            );
+        }
         col = col.child(
             div()
                 .w_full()
@@ -3010,18 +3064,23 @@ fn main() {
                 ));
                 return;
             }
-            let out = std::process::Command::new("curl.exe")
-                .args([
-                    "-sL",
-                    "-m",
-                    "8",
-                    "-H",
-                    "User-Agent: NiuDrop",
-                    "-H",
-                    "Accept: application/vnd.github+json",
-                    "https://api.github.com/repos/niustark/Niudrop/releases?per_page=10",
-                ])
-                .output();
+            let mut cmd = std::process::Command::new("curl.exe");
+            cmd.args([
+                "-sL",
+                "-m",
+                "8",
+                "-H",
+                "User-Agent: NiuDrop",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "https://api.github.com/repos/niustark/Niudrop/releases?per_page=10",
+            ]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW，避免启动时闪控制台
+            }
+            let out = cmd.output();
             let Ok(o) = out else { return };
             let Ok(text) = String::from_utf8(o.stdout) else { return };
             let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
@@ -3241,7 +3300,7 @@ impl FloatView {
         }
         let (enabled, edge) = {
             let a = self.app.read(cx);
-            (a.settings.drag_float, "right".to_string())
+            (a.settings.drag_float, a.settings.dock_edge.clone())
         };
         if !enabled {
             if self.shown {
@@ -3520,6 +3579,7 @@ mod tray {
         Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED};
     use windows_sys::core::PCWSTR;
 
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -3635,15 +3695,30 @@ mod tray {
             match msg {
                 WM_TRAY => {
                     let ev = (lparam & 0xffff) as u32;
-                    if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
-                        show_main();
+                    if ev == WM_LBUTTONUP {
+                        let h = MAIN_HWND.load(Ordering::SeqCst);
+                        if h != 0 {
+                            let hw = h as HWND;
+                            if IsWindowVisible(hw) != 0 && IsIconic(hw) == 0 {
+                                hide_main();
+                            } else {
+                                show_main();
+                            }
+                        }
                     } else if ev == WM_RBUTTONUP {
                         let mut pt = POINT { x: 0, y: 0 };
                         GetCursorPos(&mut pt);
                         let menu = CreatePopupMenu();
                         if !menu.is_null() {
-                            let b = wide("退出 NiuDrop");
-                            AppendMenuW(menu, MF_STRING, 1, b.as_ptr());
+                            let b = wide("退出");
+                            let mut mii: MENUITEMINFOW = std::mem::zeroed();
+                            mii.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+                            mii.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STATE;
+                            mii.fType = MFT_OWNERDRAW;
+                            mii.fState = MFS_ENABLED;
+                            mii.wID = 1;
+                            mii.dwItemData = b.as_ptr() as usize;
+                            InsertMenuItemW(menu, 0, 1, &mii);
                             SetForegroundWindow(hwnd);
                             let cmd = TrackPopupMenu(
                                 menu,
@@ -3661,6 +3736,40 @@ mod tray {
                         }
                     }
                     0
+                }
+                WM_MEASUREITEM => {
+                    let mis = &mut *(lparam as *mut MEASUREITEMSTRUCT);
+                    mis.itemHeight = 46;
+                    mis.itemWidth = 132;
+                    1
+                }
+                WM_DRAWITEM => {
+                    use windows_sys::Win32::Graphics::Gdi::{
+                        CreateSolidBrush, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject,
+                        DrawTextW, FillRect, SetBkMode, SetTextColor, TRANSPARENT,
+                    };
+                    let dis = &*(lparam as *const DRAWITEMSTRUCT);
+                    let hdc = dis.hDC;
+                    let mut rc = dis.rcItem;
+                    let hot = (dis.itemState & ODS_SELECTED) != 0;
+                    let bg = CreateSolidBrush(if hot { 0x00F4F0F0 } else { 0x00FFFFFF });
+                    FillRect(hdc, &rc, bg);
+                    DeleteObject(bg);
+                    SetBkMode(hdc, TRANSPARENT as i32);
+                    SetTextColor(hdc, 0x00262222);
+                    let text = dis.itemData as *const u16;
+                    if !text.is_null() {
+                        rc.left += 18;
+                        rc.right -= 12;
+                        DrawTextW(
+                            hdc,
+                            text,
+                            -1,
+                            &mut rc,
+                            DT_SINGLELINE | DT_VCENTER | DT_LEFT,
+                        );
+                    }
+                    1
                 }
                 WM_DESTROY => {
                     PostQuitMessage(0);
