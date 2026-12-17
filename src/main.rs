@@ -1184,9 +1184,12 @@ impl NiuDrop {
                             .child("本机"),
                     ),
             );
-        let n = peers_snapshot.len().min(4);
-        for (i, p) in peers_snapshot.iter().take(4).enumerate() {
-            let angle = (-90.0_f32 + i as f32 * (360.0 / n.max(1) as f32)).to_radians();
+        for (i, p) in peers_snapshot.iter().take(8).enumerate() {
+            let angle = {
+                // 仿 9 宫格：从正上方开始按顺时针占据周围 8 个方位（上、右上、右、右下、下、左下、左、左上）
+                const SLOTS: [f32; 8] = [-90.0, -45.0, 0.0, 45.0, 90.0, 135.0, 180.0, -135.0];
+                SLOTS[i % 8].to_radians()
+            };
             let px_c = cx_ + radius * angle.cos();
             let py_c = cy + radius * angle.sin();
             let kind = peer_kind(p);
