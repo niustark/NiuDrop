@@ -286,6 +286,9 @@ struct NiuDrop {
     pending_send: Option<(String, Vec<String>)>,
     hw_last_try: Option<std::time::Instant>,
     mi_last_try: Option<std::time::Instant>,
+    /// 新版本提示（tag、发布页链接、是否预览版）
+    update_info: Option<(String, String, bool)>,
+    update_dismissed: bool,
 }
 
 impl NiuDrop {
@@ -489,6 +492,18 @@ impl NiuDrop {
                             model,
                             proto,
                         });
+                    }
+                }
+                "update" => {
+                    let tag = v["tag"].as_str().unwrap_or_default().to_string();
+                    let url = v["url"]
+                        .as_str()
+                        .unwrap_or("https://github.com/niustark/Niudrop/releases")
+                        .to_string();
+                    let pre = v["prerelease"].as_bool().unwrap_or(false);
+                    if !tag.is_empty() {
+                        self.update_info = Some((tag, url, pre));
+                        self.update_dismissed = false;
                     }
                 }
                 "peer_gone" => {
@@ -2826,6 +2841,93 @@ impl Render for NiuDrop {
             Page::General => self.general_page(cx).into_any_element(),
             Page::About => self.about_page(cx).into_any_element(),
         };
+        let update_banner = if self.update_dismissed {
+            None
+        } else {
+            self.update_info.clone()
+        };
+        let mut main_col = div()
+            .flex()
+            .flex_col()
+            .flex_grow(1.)
+            .min_w_0()
+            .h_full()
+            .child(self.header(cx));
+        if let Some((tag, url, pre)) = update_banner {
+            let url_btn = url.clone();
+            main_col = main_col.child(
+                div()
+                    .w_full()
+                    .bg(rgb(0xf1f1f4))
+                    .px(px(16.))
+                    .py(px(8.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_grow(1.)
+                            .min_w_0()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(FG))
+                            .child(format!(
+                                "发现新版本 {}{}",
+                                tag,
+                                if pre { "（预览版）" } else { "" }
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("upd-now")
+                            .cursor_pointer()
+                            .h(px(28.))
+                            .px(px(22.))
+                            .rounded(px(6.))
+                            .bg(rgb(PRIMARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(WHITE))
+                                    .child("更新"),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.update_dismissed = true;
+                                open_url(&url_btn);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("upd-later")
+                            .cursor_pointer()
+                            .h(px(28.))
+                            .px(px(18.))
+                            .rounded(px(6.))
+                            .bg(rgb(WHITE))
+                            .border_1()
+                            .border_color(rgb(LINE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(FG))
+                                    .child("以后"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.update_dismissed = true;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
         div()
             .flex()
             .flex_row()
@@ -2834,16 +2936,7 @@ impl Render for NiuDrop {
             .text_color(rgb(FG))
             .font_family("Microsoft YaHei UI")
             .when(self.rail_open, |d| d.child(self.rail(cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_grow(1.)
-                    .min_w_0()
-                    .h_full()
-                    .child(self.header(cx))
-                    .child(content),
-            )
+            .child(main_col.child(content))
     }
 }
 
@@ -2912,6 +3005,26 @@ fn dock_edge(window: &Window, edge: &str) {
 #[cfg(not(windows))]
 fn dock_edge(_window: &Window, _edge: &str) {}
 
+/// 比较版本号 a 是否大于 b（取前三段数字，忽略 v 前缀和预发布后缀）
+fn version_gt(a: &str, b: &str) -> bool {
+    let parse = |s: &str| -> Vec<u32> {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|x| !x.is_empty())
+            .take(3)
+            .map(|x| x.parse().unwrap_or(0))
+            .collect()
+    };
+    let (pa, pb) = (parse(a), parse(b));
+    for i in 0..3 {
+        let x = *pa.get(i).unwrap_or(&0);
+        let y = *pb.get(i).unwrap_or(&0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
 fn main() {
     // 先声明 Per-Monitor V2 DPI 感知，保证窗口坐标/大小都是物理像素，右下角停靠才准确
     #[cfg(windows)]
@@ -2925,6 +3038,61 @@ fn main() {
     }
     let settings = load_settings();
     let (tx, rx) = channel::<(u8, Value)>();
+    // 启动后后台检查 GitHub Release 是否有新版本（有则顶部弹出更新提示条）
+    {
+        let tx_upd = tx.clone();
+        std::thread::spawn(move || {
+            if std::env::var_os("NIUDROP_UPDATE_DEMO").is_some() {
+                std::thread::sleep(Duration::from_millis(700));
+                let _ = tx_upd.send((
+                    0,
+                    json!({
+                        "event": "update",
+                        "tag": "v0.2.0",
+                        "url": "https://github.com/niustark/Niudrop/releases",
+                        "prerelease": true
+                    }),
+                ));
+                return;
+            }
+            let out = std::process::Command::new("curl.exe")
+                .args([
+                    "-sL",
+                    "-m",
+                    "8",
+                    "-H",
+                    "User-Agent: NiuDrop",
+                    "-H",
+                    "Accept: application/vnd.github+json",
+                    "https://api.github.com/repos/niustark/Niudrop/releases?per_page=10",
+                ])
+                .output();
+            let Ok(o) = out else { return };
+            let Ok(text) = String::from_utf8(o.stdout) else { return };
+            let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
+            let cur = env!("CARGO_PKG_VERSION");
+            let Some(arr) = v.as_array() else { return };
+            for r in arr {
+                if r["draft"].as_bool().unwrap_or(false) {
+                    continue;
+                }
+                let tag = r["tag_name"].as_str().unwrap_or("").to_string();
+                let clean = tag.trim_start_matches(['v', 'V']);
+                if version_gt(clean, cur) {
+                    let _ = tx_upd.send((
+                        0,
+                        json!({
+                            "event": "update",
+                            "tag": tag,
+                            "url": r["html_url"].as_str().unwrap_or("https://github.com/niustark/Niudrop/releases"),
+                            "prerelease": r["prerelease"].as_bool().unwrap_or(clean.contains('-'))
+                        }),
+                    ));
+                    break;
+                }
+            }
+        });
+    }
     application().run(move |cx: &mut App| {
         let name_edit = Edit::make(cx, settings.device_name.clone(), false);
         let folder_edit = Edit::make(cx, settings.folder.clone(), false);
@@ -2991,6 +3159,8 @@ fn main() {
                         rail_open: true,
                         hw_last_try: None,
                         mi_last_try: None,
+                        update_info: None,
+                        update_dismissed: false,
                     };
                     if app.settings.huawei {
                         app.start_huawei(cx);
