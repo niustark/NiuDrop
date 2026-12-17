@@ -3068,6 +3068,14 @@ fn version_gt(a: &str, b: &str) -> bool {
 }
 
 fn main() {
+    // 单实例：如果已经有 NiuDrop 在运行，直接把它的主窗口唤出来并退出本次启动
+    #[cfg(windows)]
+    {
+        if tray::already_running() {
+            tray::activate_existing();
+            return;
+        }
+    }
     // 先声明 Per-Monitor V2 DPI 感知，保证窗口坐标/大小都是物理像素，右下角停靠才准确
     #[cfg(windows)]
     unsafe {
@@ -3613,8 +3621,57 @@ mod tray {
     static FLOAT_HWND: AtomicIsize = AtomicIsize::new(0);
     static QUITTING: AtomicBool = AtomicBool::new(false);
     static STARTED: AtomicBool = AtomicBool::new(false);
+    static FOUND: AtomicIsize = AtomicIsize::new(0);
 
     const WM_TRAY: u32 = WM_APP + 1;
+
+    /// 单实例：命名互斥体已存在说明已有实例在跑
+    pub fn already_running() -> bool {
+        unsafe {
+            let name = wide("Local\\NiuDropSingleInstance");
+            let h = windows_sys::Win32::System::Threading::CreateMutexW(
+                std::ptr::null(),
+                1,
+                name.as_ptr(),
+            );
+            if h.is_null() {
+                return false;
+            }
+            windows_sys::Win32::Foundation::GetLastError()
+                == windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS
+        }
+    }
+
+    unsafe extern "system" fn find_main_proc(h: HWND, _l: LPARAM) -> i32 {
+        unsafe {
+            let mut cls = [0u16; 64];
+            let n = GetClassNameW(h, cls.as_mut_ptr(), 64);
+            if n > 0 && String::from_utf16_lossy(&cls[..n as usize]) == "Zed::Window" {
+                let mut r =
+                    windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                GetWindowRect(h, &mut r);
+                if r.right - r.left > 300 && r.bottom - r.top > 500 {
+                    FOUND.store(h as isize, Ordering::SeqCst);
+                    return 0;
+                }
+            }
+        }
+        1
+    }
+
+    /// 再次启动时把已有主窗口从托盘唤出来
+    pub fn activate_existing() {
+        unsafe {
+            FOUND.store(0, Ordering::SeqCst);
+            EnumWindows(Some(find_main_proc), 0);
+            let h = FOUND.load(Ordering::SeqCst);
+            if h != 0 {
+                let hw = h as HWND;
+                ShowWindow(hw, SW_SHOWNORMAL);
+                SetForegroundWindow(hw);
+            }
+        }
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -3680,10 +3737,8 @@ mod tray {
                         GetCursorPos(&mut pt);
                         let menu = CreatePopupMenu();
                         if !menu.is_null() {
-                            let a = wide("显示主窗口");
                             let b = wide("退出 NiuDrop");
-                            AppendMenuW(menu, MF_STRING, 1, a.as_ptr());
-                            AppendMenuW(menu, MF_STRING, 2, b.as_ptr());
+                            AppendMenuW(menu, MF_STRING, 1, b.as_ptr());
                             SetForegroundWindow(hwnd);
                             let cmd = TrackPopupMenu(
                                 menu,
@@ -3696,8 +3751,6 @@ mod tray {
                             );
                             DestroyMenu(menu);
                             if cmd == 1 {
-                                show_main();
-                            } else if cmd == 2 {
                                 quit();
                             }
                         }
@@ -3759,7 +3812,14 @@ mod tray {
                 nid.uID = 1;
                 nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
                 nid.uCallbackMessage = WM_TRAY;
-                nid.hIcon = LoadIconW(hinst, 1 as PCWSTR);
+                nid.hIcon = LoadImageW(
+                    hinst,
+                    1 as PCWSTR,
+                    IMAGE_ICON,
+                    0,
+                    0,
+                    LR_DEFAULTCOLOR | LR_SHARED,
+                );
                 if nid.hIcon.is_null() {
                     nid.hIcon = LoadIconW(std::ptr::null_mut(), 32512 as PCWSTR);
                 }

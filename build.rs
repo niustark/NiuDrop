@@ -6,7 +6,20 @@ fn main() {
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let obj = out.join("app_icon.o");
-    let status = std::process::Command::new("windres")
+    // 优先找真实的 mingw windres；PATH 里的封装器可能在工具链搬家后失效
+    let windres = std::env::var_os("NIU_WINDRES")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            [
+                r"D:\Program Files\mingw-binutils\mingw64\bin\windres.exe",
+                r"D:\Tools\mingw-binutils\mingw64\bin\windres.exe",
+            ]
+            .iter()
+            .map(std::path::PathBuf::from)
+            .find(|p| p.exists())
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("windres"));
+    let status = std::process::Command::new(&windres)
         .args(["assets/app.rc", "-O", "coff", "-o"])
         .arg(&obj)
         .status();
