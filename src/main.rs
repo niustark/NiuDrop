@@ -1680,7 +1680,7 @@ impl NiuDrop {
                 div()
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("互传与中继"),
+                    .child("互传"),
             )
             .child(
                 div()
@@ -1717,7 +1717,7 @@ impl NiuDrop {
                                         div()
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child("华为分享（实验性）"),
+                                            .child("华为分享"),
                                     )
                                     .child(
                                         div()
@@ -1768,7 +1768,7 @@ impl NiuDrop {
                                         div()
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child("小米澎湃 OS 互联（实验性）"),
+                                            .child("小米澎湃 OS 互联"),
                                     )
                                     .child(
                                         div()
@@ -3720,11 +3720,25 @@ mod tray {
                             mii.dwItemData = b.as_ptr() as usize;
                             InsertMenuItemW(menu, 0, 1, &mii);
                             SetForegroundWindow(hwnd);
+                            // 菜单紧贴任务栏上方，右对齐托盘图标
+                            let mut wa: windows_sys::Win32::Foundation::RECT =
+                                std::mem::zeroed();
+                            let ok = SystemParametersInfoW(
+                                SPI_GETWORKAREA,
+                                0,
+                                &mut wa as *mut _ as *mut core::ffi::c_void,
+                                0,
+                            );
+                            let (mx, my) = if ok != 0 { (pt.x, wa.bottom) } else { (pt.x, pt.y) };
                             let cmd = TrackPopupMenu(
                                 menu,
-                                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                                pt.x,
-                                pt.y,
+                                TPM_RETURNCMD
+                                    | TPM_NONOTIFY
+                                    | TPM_RIGHTBUTTON
+                                    | TPM_RIGHTALIGN
+                                    | TPM_BOTTOMALIGN,
+                                mx,
+                                my,
                                 0,
                                 hwnd,
                                 std::ptr::null(),
@@ -3739,35 +3753,45 @@ mod tray {
                 }
                 WM_MEASUREITEM => {
                     let mis = &mut *(lparam as *mut MEASUREITEMSTRUCT);
-                    mis.itemHeight = 46;
-                    mis.itemWidth = 132;
+                    mis.itemHeight = 54;
+                    mis.itemWidth = 150;
                     1
                 }
                 WM_DRAWITEM => {
                     use windows_sys::Win32::Graphics::Gdi::{
-                        CreateSolidBrush, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject,
-                        DrawTextW, FillRect, SetBkMode, SetTextColor, TRANSPARENT,
+                        CreateFontW, CreateSolidBrush, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+                        DeleteObject, DrawTextW, FillRect, SelectObject, SetBkMode, SetTextColor,
+                        TRANSPARENT,
                     };
                     let dis = &*(lparam as *const DRAWITEMSTRUCT);
                     let hdc = dis.hDC;
                     let mut rc = dis.rcItem;
                     let hot = (dis.itemState & ODS_SELECTED) != 0;
-                    let bg = CreateSolidBrush(if hot { 0x00F4F0F0 } else { 0x00FFFFFF });
+                    let bg = CreateSolidBrush(if hot { 0x00DDDDE6 } else { 0x00FFFFFF });
                     FillRect(hdc, &rc, bg);
                     DeleteObject(bg);
                     SetBkMode(hdc, TRANSPARENT as i32);
-                    SetTextColor(hdc, 0x00262222);
+                    SetTextColor(hdc, if hot { 0x00111115 } else { 0x00262222 });
+                    let face = wide("Microsoft YaHei UI");
+                    let hf = CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+                    let old = if hf.is_null() {
+                        std::ptr::null_mut()
+                    } else {
+                        SelectObject(hdc, hf)
+                    };
                     let text = dis.itemData as *const u16;
                     if !text.is_null() {
-                        rc.left += 18;
-                        rc.right -= 12;
                         DrawTextW(
                             hdc,
                             text,
                             -1,
                             &mut rc,
-                            DT_SINGLELINE | DT_VCENTER | DT_LEFT,
+                            DT_SINGLELINE | DT_VCENTER | DT_CENTER,
                         );
+                    }
+                    if !hf.is_null() {
+                        SelectObject(hdc, old);
+                        DeleteObject(hf);
                     }
                     1
                 }
