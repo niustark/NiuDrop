@@ -214,7 +214,41 @@ fn local_ipv4() -> Option<Ipv4Addr> {
 
 fn worker_exe(name: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
-    exe.parent().unwrap_or(std::path::Path::new(".")).join(name)
+    let sibling = exe.parent().unwrap_or(std::path::Path::new(".")).join(name);
+    if sibling.exists() {
+        return sibling;
+    }
+    // 单文件运行：worker 已内嵌在主程序里，缺失时解压到本地数据目录再启动
+    #[cfg(windows)]
+    {
+        let embedded: &[u8] = if name.contains("huawei") {
+            include_bytes!(env!("NIU_EMBED_HW"))
+        } else if name.contains("xiaomi") {
+            include_bytes!(env!("NIU_EMBED_XM"))
+        } else {
+            return sibling;
+        };
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("NiuDrop")
+            .join("workers");
+        let _ = std::fs::create_dir_all(&base);
+        let dst = base.join(name);
+        let outdated = std::fs::metadata(&dst)
+            .map(|m| m.len() as usize != embedded.len())
+            .unwrap_or(true);
+        if outdated {
+            let tmp = base.join(format!("{name}.tmp"));
+            if std::fs::write(&tmp, embedded).is_ok() {
+                let _ = std::fs::rename(&tmp, &dst);
+            }
+        }
+        if dst.exists() {
+            return dst;
+        }
+    }
+    sibling
 }
 
 fn spawn_worker(

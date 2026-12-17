@@ -17,4 +17,33 @@ fn main() {
         Ok(st) => println!("cargo:warning=windres failed: {st}"),
         Err(e) => println!("cargo:warning=windres not found: {e}"),
     }
+
+    // 把两个 worker 内嵌进主程序，保证 NiuDrop.exe 可以单文件独立运行
+    let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".into());
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| manifest.join("target"));
+    for (name, env_key) in [
+        ("nekodrop-huaweishare.exe", "NIU_EMBED_HW"),
+        ("nekodrop-xiaomi.exe", "NIU_EMBED_XM"),
+    ] {
+        let candidates = [
+            target_dir.join(&profile).join(name),
+            target_dir.join("debug").join(name),
+        ];
+        let src = candidates.iter().find(|p| p.exists());
+        match src {
+            Some(p) => {
+                let dst = out.join(name);
+                std::fs::copy(p, &dst).unwrap_or_else(|e| panic!("copy worker failed: {e}"));
+                println!("cargo:rerun-if-changed={}", p.display());
+                println!("cargo:rustc-env={}={}", env_key, dst.display());
+            }
+            None => panic!(
+                "缺少 {}：请先编译 nekodrop-huaweishare 与 nekodrop-xiaomi 再编译 niudrop（示例：cargo build -p nekodrop-huaweishare -p nekodrop-xiaomi）",
+                name
+            ),
+        }
+    }
 }
