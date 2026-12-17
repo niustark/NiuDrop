@@ -61,7 +61,7 @@ version = "0.1.0"
 edition = "2024"
 
 [[bin]]
-name = "Niudrop"
+name = "NiuDrop"
 path = "src/main.rs"
 
 [dependencies]
@@ -72,3 +72,8 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 windows-sys = { workspace = true }
 raw-window-handle = "0.6"
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -1321,6 +1321,11 @@ impl NiuDrop {
                                         if let Some(i) = this.incoming.as_mut() {
                                             i.state = 1;
                                         }
+                                        // 手动接受一次后，以后收到的分享直接自动接收，不再弹确认
+                                        if this.settings.auto_accept != "all" {
+                                            this.settings.auto_accept = "all".into();
+                                            save_settings(&this.settings);
+                                        }
                                         cx.notify();
                                     }
                                 })),
