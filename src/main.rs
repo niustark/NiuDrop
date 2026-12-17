@@ -28,7 +28,7 @@ const PRIMARY: u32 = 0x2c2c33;
 
 /// NekoDrop 16×16 设备图标（icons.ts 1:1 复刻），渲染时用 text_color 着色
 const SVG_PHONE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="1.4" width="7.4" height="13.2" rx="1.6"/><path d="M7 12.4h2"/></g></svg>"##;
-const SVG_TABLET: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.6" y="1.6" width="10.8" height="12.8" rx="1.6"/><path d="M7 12.3h2"/></g></svg>"##;
+const SVG_TABLET: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.4" y="3" width="13.2" height="10" rx="1.6"/><path d="M6.8 11.3h2.4"/></g></svg>"##;
 const SVG_LAPTOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="10" height="7.4" rx="1"/><path d="M1.3 12.8h13.4"/></g></svg>"##;
 const SVG_DESKTOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.6" y="2.2" width="12.8" height="8.8" rx="1.1"/><path d="M8 11v2.6M5.2 13.8h5.6"/></g></svg>"##;
 
