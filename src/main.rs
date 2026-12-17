@@ -1119,16 +1119,14 @@ impl NiuDrop {
                         ring(
                             164.,
                             0xeaeaee,
-                            // 本机圆盘：呼吸式放大缩小动画
+                            // 本机圆盘外圈：呼吸式放大缩小动画（图标本身保持不动）
                             div().with_animation(
                                 "hub-breath",
                                 Animation::new(Duration::from_millis(1900))
                                     .repeat()
                                     .with_easing(pulsating_between(0.0, 1.0)),
                                 move |_el, t| {
-                                    let halo = 74.0 + t * 14.0;
-                                    let disc = 56.0 + t * 7.0;
-                                    let icon = 23.0 + t * 3.0;
+                                    let halo = 74.0 + t * 16.0;
                                     div()
                                         .w(px(halo))
                                         .h(px(halo))
@@ -1139,8 +1137,8 @@ impl NiuDrop {
                                         .justify_center()
                                         .child(
                                             div()
-                                                .w(px(disc))
-                                                .h(px(disc))
+                                                .w(px(58.))
+                                                .h(px(58.))
                                                 .rounded_full()
                                                 .bg(rgb(0xf7f7f8))
                                                 .border_1()
@@ -1148,7 +1146,7 @@ impl NiuDrop {
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
-                                                .child(device_svg(host, icon, FG)),
+                                                .child(device_svg(host, 24., FG)),
                                         )
                                 },
                             ),
