@@ -139,7 +139,8 @@ impl Job {
                 "invalid stream begin",
             )?;
             let mut file = File::open(p).await?;
-            let mut buf = vec![0; 65536];
+            // 1 MiB 分块：协议接收端支持最高 16 MiB，大块能显著减少每块握手/加密/系统调用开销
+            let mut buf = vec![0; 1024 * 1024];
             let mut offset = 0;
             let mut lane = 0;
             let mut digest = Sha256::new();

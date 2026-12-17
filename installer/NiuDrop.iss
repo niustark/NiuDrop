@@ -1,0 +1,58 @@
+; NiuDrop 安装脚本（Inno Setup 7）
+
+#define MyAppName "NiuDrop"
+#define MyAppVersion "0.1.0"
+#define MyAppExeName "NiuDrop.exe"
+
+[Setup]
+AppId={{A7C2E6B1-3F4D-4C8A-9E21-6D5B0F7A9C31}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher=NiuDrop
+DefaultDirName=D:\Program Files\NiuDrop
+DisableDirPage=no
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=..\dist
+OutputBaseFilename=NiuDrop-Setup-{#MyAppVersion}
+SetupIconFile=..\assets\niu.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+AppMutex=Local\NiuDropSingleInstance
+LicenseFile=..\LICENSE
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
+
+[Files]
+Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\nekodrop-huaweishare.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\nekodrop-xiaomi.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\README.md"; DestDir: "{app}"; DestName: "README.md"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "KillNiuDrop"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM nekodrop-huaweishare.exe"; Flags: runhidden; RunOnceId: "KillHuaweiWorker"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM nekodrop-xiaomi.exe"; Flags: runhidden; RunOnceId: "KillXiaomiWorker"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"

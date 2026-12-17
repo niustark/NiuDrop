@@ -74,6 +74,8 @@ windows-sys = { workspace = true }
 raw-window-handle = "0.6"
 [profile.release]
 opt-level = "z"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
-strip = "symbols"
+strip = true
+panic = "abort"
+incremental = false

@@ -213,42 +213,9 @@ fn local_ipv4() -> Option<Ipv4Addr> {
 }
 
 fn worker_exe(name: &str) -> PathBuf {
+    // 安装版：worker 与主程序同目录，由安装包一起部署
     let exe = std::env::current_exe().unwrap_or_default();
-    let sibling = exe.parent().unwrap_or(std::path::Path::new(".")).join(name);
-    if sibling.exists() {
-        return sibling;
-    }
-    // 单文件运行：worker 已内嵌在主程序里，缺失时解压到本地数据目录再启动
-    #[cfg(windows)]
-    {
-        let embedded: &[u8] = if name.contains("huawei") {
-            include_bytes!(env!("NIU_EMBED_HW"))
-        } else if name.contains("xiaomi") {
-            include_bytes!(env!("NIU_EMBED_XM"))
-        } else {
-            return sibling;
-        };
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("NiuDrop")
-            .join("workers");
-        let _ = std::fs::create_dir_all(&base);
-        let dst = base.join(name);
-        let outdated = std::fs::metadata(&dst)
-            .map(|m| m.len() as usize != embedded.len())
-            .unwrap_or(true);
-        if outdated {
-            let tmp = base.join(format!("{name}.tmp"));
-            if std::fs::write(&tmp, embedded).is_ok() {
-                let _ = std::fs::rename(&tmp, &dst);
-            }
-        }
-        if dst.exists() {
-            return dst;
-        }
-    }
-    sibling
+    exe.parent().unwrap_or(std::path::Path::new(".")).join(name)
 }
 
 fn spawn_worker(
@@ -388,7 +355,7 @@ impl NiuDrop {
                 let cfg = json!({"do":"config","values":{"discoverable": true}});
                 self.cmd_to("huawei", cfg);
                 self.cmd_to("huawei", json!({"do":"look","on":true}));
-                self.hw_status = format!("运行中 · {}（UDP 5684 / TCP 38791）", ip);
+                self.hw_status = "运行中（UDP 5684 / TCP 38791）".into();
             }
             Err(e) => self.hw_status = format!("启动失败: {e}"),
         }
@@ -432,7 +399,7 @@ impl NiuDrop {
             Ok((c, w)) => {
                 self.mi_child = Some(c);
                 self.mi_in = Some(w);
-                self.mi_status = format!("运行中 · {}（mDNS Lyra）", ip);
+                self.mi_status = "运行中（mDNS Lyra）".into();
             }
             Err(e) => self.mi_status = format!("启动失败: {e}"),
         }
@@ -759,12 +726,12 @@ impl NiuDrop {
                                     format!("启动失败 · {shown}")
                                 };
                             } else {
-                                self.hw_status = format!("运行中 · {shown}");
+                                self.hw_status = "运行中（UDP 5684 / TCP 38791）".into();
                             }
                         } else if is_err {
                             self.mi_status = format!("启动失败 · {shown}");
                         } else {
-                            self.mi_status = format!("运行中 · {shown}");
+                            self.mi_status = "运行中（mDNS Lyra）".into();
                         }
                     }
                 }
@@ -1807,7 +1774,7 @@ impl NiuDrop {
                                         div()
                                             .text_size(px(11.5))
                                             .text_color(rgb(MUTED))
-                                            .child("文件管理 → 发送 → 我的笔记本（共用 NekoDrop 小米账号）"),
+                                            .child("文件管理 → 发送 → 我的笔记本"),
                                     ),
                             )
                             .child(
@@ -2093,8 +2060,7 @@ impl NiuDrop {
         let icon_choice = self.settings.device_icon.clone();
         let show_speed = self.settings.show_speed;
         let drag_float = self.settings.drag_float;
-        let edge_now = self.settings.dock_edge.clone();
-        let defaults = self.settings.default_devices.clone();
+                let defaults = self.settings.default_devices.clone();
 
         // 可添加的默认发送设备：已发现且尚未加入默认列表的
         let available: Vec<(String, String)> = self
@@ -2353,60 +2319,6 @@ impl NiuDrop {
                             })),
                     ),
             );
-        if drag_float {
-            let mut edges = div()
-                .flex()
-                .flex_row()
-                .gap(px(2.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(0xdedee3))
-                .bg(rgb(0xfafafb))
-                .p(px(2.));
-            for (i, (side, label)) in [("right", "右侧"), ("left", "左侧"), ("top", "顶部"), ("bottom", "底部")]
-                .into_iter()
-                .enumerate()
-            {
-                let active = edge_now == side;
-                edges = edges.child(segment(("ce", i), label, active, None).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.settings.dock_edge = side.to_string();
-                        save_settings(&this.settings);
-                        dock_edge(window, side);
-                        cx.notify();
-                    },
-                )));
-            }
-            float_col = float_col.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_grow(1.)
-                            .min_w_0()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(rgb(0x3a3a40))
-                                    .child("默认停靠位置"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(rgb(MUTED))
-                                    .w_full()
-                                    .child("拖动悬浮窗后会记住新位置。"),
-                            ),
-                    )
-                    .child(edges),
-            );
-        }
         col = col.child(
             div()
                 .w_full()
@@ -2871,11 +2783,10 @@ impl NiuDrop {
 
 impl Render for NiuDrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 首帧时窗口已真正创建，用 Win32 物理像素停靠到工作区右下角（或设置里选的边）
+        // 首帧时窗口已真正创建，用 Win32 物理像素固定停靠到工作区右下角
         if !self.docked {
             self.docked = true;
-            let edge = self.settings.dock_edge.clone();
-            dock_edge(window, &edge);
+            dock_edge(window, "right");
         }
         let content: gpui::AnyElement = match self.page {
             Page::Home => self.home_page(cx).into_any_element(),
@@ -2982,10 +2893,10 @@ impl Render for NiuDrop {
     }
 }
 
-/// 仿 NekoDrop 主面板：468×700 逻辑像素，停靠在工作区右下角（或按设置停靠到左/上/底），距边缘 12 逻辑像素。
+/// 仿 NekoDrop 主面板：468×700 逻辑像素，固定停靠在工作区右下角，距边缘 12 逻辑像素。
 /// 用 Win32 物理像素定位，避免 gpui 与 Windows DPI 虚拟化的坐标系不一致。
 #[cfg(windows)]
-fn dock_edge(window: &Window, edge: &str) {
+fn dock_edge(window: &Window, _edge: &str) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
@@ -3022,14 +2933,8 @@ fn dock_edge(window: &Window, edge: &str) {
     let gap_px = (gap * scale).round() as i32;
     let width_px = ((w * scale).round() as i32).min(work.right - work.left - gap_px * 2);
     let height_px = ((h * scale).round() as i32).min(work.bottom - work.top - gap_px * 2);
-    let left_px = match edge {
-        "left" => work.left + gap_px,
-        _ => work.right - gap_px - width_px,
-    };
-    let top_px = match edge {
-        "top" => work.top + gap_px,
-        _ => work.bottom - gap_px - height_px,
-    };
+    let left_px = work.right - gap_px - width_px;
+    let top_px = work.bottom - gap_px - height_px;
     // 进程已是 Per-Monitor V2 DPI 感知，Win32 坐标就是物理像素，直接设置
     unsafe {
         SetWindowPos(
@@ -3336,7 +3241,7 @@ impl FloatView {
         }
         let (enabled, edge) = {
             let a = self.app.read(cx);
-            (a.settings.drag_float, a.settings.dock_edge.clone())
+            (a.settings.drag_float, "right".to_string())
         };
         if !enabled {
             if self.shown {
