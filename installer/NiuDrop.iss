@@ -11,6 +11,7 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher=NiuDrop
 DefaultDirName=D:\Program Files\NiuDrop
+DefaultGroupName=NiuDrop
 DisableDirPage=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin

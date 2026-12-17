@@ -3499,7 +3499,7 @@ mod winfloat {
             let (x, y) = match edge {
                 "left" => (work.left + gap, cy),
                 "top" => (cx_, work.top + gap),
-                "bottom" => (cx_, work.bottom - gap - h),
+                "bottom" => (work.right - gap - w, work.bottom - gap - h),
                 _ => (work.right - gap - w, cy),
             };
             // 将窗口本身裁成圆角，四个角彻底透明，不会露出矩形窗口边
@@ -3767,11 +3767,11 @@ mod tray {
                     let hdc = dis.hDC;
                     let mut rc = dis.rcItem;
                     let hot = (dis.itemState & ODS_SELECTED) != 0;
-                    let bg = CreateSolidBrush(if hot { 0x00DDDDE6 } else { 0x00FFFFFF });
+                    let bg = CreateSolidBrush(if hot { 0x00584B4B } else { 0x00332C2C });
                     FillRect(hdc, &rc, bg);
                     DeleteObject(bg);
                     SetBkMode(hdc, TRANSPARENT as i32);
-                    SetTextColor(hdc, if hot { 0x00111115 } else { 0x00262222 });
+                    SetTextColor(hdc, 0x00FFFFFF);
                     let face = wide("Microsoft YaHei UI");
                     let hf = CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
                     let old = if hf.is_null() {
