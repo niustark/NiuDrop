@@ -4,8 +4,8 @@ use input::Edit;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgb, size, svg, App, Bounds, Context, ExternalPaths, FontWeight, Render,
-    SharedString, Window, WindowBounds, WindowKind, WindowOptions,
+    Animation, AnimationExt, div, pulsating_between, px, rgb, size, svg, App, Bounds, Context,
+    ExternalPaths, FontWeight, Render, SharedString, Window, WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_platform::application;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,7 @@ const SVG_SETTINGS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const SVG_TRANSFER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.4h11.6M10.8 2.6l2.8 2.8-2.8 2.8"/><path d="M14 10.6H2.4M5.2 7.8L2.4 10.6l2.8 2.8"/></g></svg>"##;
 const SVG_INFO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v4.1"/></g><circle cx="8" cy="4.9" r=".9" fill="#000"/></svg>"##;
 const SVG_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></g></svg>"##;
+const SVG_NIU_LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="#000" fill-rule="evenodd" d="M54 41L54 42L53 42L53 43L52 43L52 44L51 44L51 45L50 45L50 46L49 46L49 47L48 47L48 48L47 48L47 50L46 50L46 52L45 52L45 54L44 54L44 56L43 56L43 60L42 60L42 71L43 71L43 75L44 75L44 78L45 78L45 80L46 80L46 83L47 83L47 84L48 84L48 86L49 86L49 87L50 87L50 89L51 89L51 91L40 91L40 92L35 92L35 93L32 93L32 94L30 94L30 95L29 95L29 97L30 97L30 99L31 99L31 100L32 100L32 102L33 102L33 103L34 103L34 105L35 105L35 106L36 106L36 107L37 107L37 108L38 108L38 109L40 109L40 110L41 110L41 111L43 111L43 112L45 112L45 113L47 113L47 114L49 114L49 115L53 115L53 116L70 116L70 117L71 117L71 121L72 121L72 124L73 124L73 128L74 128L74 131L75 131L75 133L76 133L76 136L77 136L77 139L78 139L78 141L79 141L79 144L80 144L80 145L81 145L81 148L82 148L82 150L83 150L83 152L84 152L84 154L85 154L85 156L86 156L86 158L87 158L87 160L88 160L88 161L89 161L89 163L90 163L90 165L91 165L91 167L92 167L92 168L93 168L93 169L94 169L94 171L95 171L95 173L96 173L96 174L97 174L97 175L96 175L96 176L95 176L95 178L94 178L94 179L93 179L93 180L92 180L92 181L91 181L91 182L90 182L90 183L89 183L89 184L88 184L88 185L87 185L87 186L86 186L86 187L85 187L85 189L84 189L84 196L85 196L85 200L86 200L86 203L87 203L87 206L88 206L88 208L89 208L89 210L90 210L90 211L91 211L91 213L92 213L92 214L93 214L93 215L94 215L94 216L95 216L95 218L97 218L97 219L98 219L98 220L99 220L99 221L101 221L101 222L102 222L102 223L157 223L157 222L159 222L159 221L160 221L160 220L162 220L162 219L163 219L163 218L164 218L164 217L165 217L165 216L166 216L166 215L167 215L167 213L168 213L168 212L169 212L169 210L170 210L170 209L171 209L171 207L172 207L172 204L173 204L173 201L174 201L174 197L175 197L175 191L176 191L176 189L175 189L175 188L174 188L174 187L173 187L173 186L172 186L172 185L171 185L171 184L170 184L170 183L169 183L169 182L168 182L168 180L166 180L166 179L165 179L165 177L164 177L164 176L163 176L163 175L162 175L162 174L163 174L163 172L164 172L164 171L165 171L165 169L166 169L166 168L167 168L167 166L168 166L168 164L169 164L169 163L170 163L170 161L171 161L171 159L172 159L172 157L173 157L173 156L174 156L174 154L175 154L175 152L176 152L176 150L177 150L177 148L178 148L178 145L179 145L179 143L180 143L180 141L181 141L181 138L182 138L182 135L183 135L183 133L184 133L184 130L185 130L185 127L186 127L186 123L187 123L187 120L188 120L188 116L203 116L203 115L207 115L207 114L209 114L209 113L211 113L211 112L213 112L213 111L215 111L215 110L216 110L216 109L217 109L217 108L219 108L219 107L220 107L220 106L221 106L221 104L222 104L222 103L223 103L223 102L224 102L224 100L225 100L225 98L226 98L226 96L227 96L227 95L226 95L226 94L223 94L223 93L220 93L220 92L216 92L216 91L204 91L204 89L205 89L205 88L206 88L206 87L207 87L207 85L208 85L208 83L209 83L209 81L210 81L210 79L211 79L211 77L212 77L212 72L213 72L213 60L212 60L212 55L211 55L211 53L210 53L210 51L209 51L209 49L208 49L208 48L207 48L207 46L206 46L206 45L205 45L205 44L204 44L204 43L203 43L203 42L202 42L202 41L199 41L199 42L197 42L197 43L196 43L196 44L194 44L194 45L192 45L192 52L191 52L191 57L190 57L190 60L189 60L189 62L188 62L188 63L187 63L187 65L186 65L186 66L185 66L185 67L184 67L184 68L183 68L183 69L182 69L182 70L181 70L181 71L180 71L180 72L178 72L178 73L177 73L177 74L175 74L175 75L174 75L174 76L172 76L172 77L170 77L170 78L169 78L169 79L167 79L167 80L165 80L165 81L163 81L163 82L92 82L92 81L90 81L90 80L88 80L88 79L86 79L86 78L85 78L85 77L83 77L83 76L81 76L81 75L80 75L80 74L78 74L78 73L77 73L77 72L76 72L76 71L74 71L74 70L73 70L73 69L72 69L72 68L71 68L71 67L70 67L70 66L69 66L69 65L68 65L68 63L67 63L67 61L66 61L66 59L65 59L65 56L64 56L64 46L63 46L63 45L62 45L62 44L60 44L60 43L58 43L58 42L57 42L57 41ZM54 60L55 60L55 64L56 64L56 66L57 66L57 68L58 68L58 69L59 69L59 71L60 71L60 72L61 72L61 73L62 73L62 74L63 74L63 75L64 75L64 76L65 76L65 77L66 77L66 78L67 78L67 79L69 79L69 80L70 80L70 81L72 81L72 82L73 82L73 83L75 83L75 84L76 84L76 85L78 85L78 87L77 87L77 89L76 89L76 91L75 91L75 93L74 93L74 94L73 94L73 93L71 93L71 92L69 92L69 91L68 91L68 90L66 90L66 89L65 89L65 88L64 88L64 87L63 87L63 86L62 86L62 85L61 85L61 84L60 84L60 83L59 83L59 82L58 82L58 80L57 80L57 79L56 79L56 77L55 77L55 75L54 75L54 71L53 71L53 61L54 61ZM201 60L202 60L202 63L203 63L203 69L202 69L202 73L201 73L201 76L200 76L200 78L199 78L199 79L198 79L198 81L197 81L197 82L196 82L196 83L195 83L195 84L194 84L194 85L193 85L193 86L192 86L192 87L191 87L191 88L190 88L190 89L189 89L189 90L187 90L187 91L186 91L186 92L184 92L184 93L182 93L182 94L181 94L181 93L180 93L180 91L179 91L179 89L178 89L178 87L177 87L177 85L179 85L179 84L181 84L181 83L182 83L182 82L184 82L184 81L185 81L185 80L187 80L187 79L188 79L188 78L189 78L189 77L190 77L190 76L191 76L191 75L193 75L193 74L194 74L194 72L195 72L195 71L196 71L196 70L197 70L197 68L198 68L198 67L199 67L199 64L200 64L200 61L201 61ZM92 117L104 117L104 118L107 118L107 119L109 119L109 120L110 120L110 121L111 121L111 122L112 122L112 123L113 123L113 124L114 124L114 126L115 126L115 127L116 127L116 129L117 129L117 131L97 131L97 130L95 130L95 129L94 129L94 127L93 127L93 124L92 124L92 119L91 119L91 118L92 118ZM156 117L168 117L168 118L169 118L169 121L168 121L168 126L167 126L167 128L166 128L166 129L165 129L165 130L164 130L164 131L145 131L145 132L144 132L144 131L143 131L143 129L144 129L144 128L145 128L145 126L146 126L146 125L147 125L147 123L148 123L148 122L149 122L149 121L150 121L150 120L151 120L151 119L153 119L153 118L156 118ZM106 185L153 185L153 186L154 186L154 187L155 187L155 188L156 188L156 189L157 189L157 190L158 190L158 192L159 192L159 193L160 193L160 198L159 198L159 201L158 201L158 202L157 202L157 204L156 204L156 205L155 205L155 206L154 206L154 207L153 207L153 208L152 208L152 209L107 209L107 208L106 208L106 207L105 207L105 206L104 206L104 205L103 205L103 204L102 204L102 202L101 202L101 201L100 201L100 198L99 198L99 193L100 193L100 192L101 192L101 191L102 191L102 190L103 190L103 189L104 189L104 188L105 188L105 186L106 186ZM111 189L111 192L110 192L110 198L111 198L111 200L112 200L112 201L114 201L114 202L116 202L116 203L121 203L121 204L123 204L123 198L122 198L122 196L121 196L121 194L120 194L120 193L119 193L119 192L118 192L118 191L117 191L117 190L115 190L115 189ZM145 189L145 190L143 190L143 191L141 191L141 192L140 192L140 193L139 193L139 195L138 195L138 196L137 196L137 199L136 199L136 204L139 204L139 203L143 203L143 202L145 202L145 201L147 201L147 200L148 200L148 198L149 198L149 192L148 192L148 189Z"/></svg>"##;
 const SVG_RECEIVED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M8 1.5v10m-4-4 4 4 4-4M3 14h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const SVG_SENT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M8 12V2m-4 4 4-4 4 4M3 14h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const SVG_COPY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.4"/><path d="M10.8 5.2V3.6c0-.8-.6-1.4-1.4-1.4H3.6c-.8 0-1.4.6-1.4 1.4v5.8c0 .8.6 1.4 1.4 1.4h1.6"/></g></svg>"##;
@@ -1000,7 +1001,16 @@ impl NiuDrop {
                     )),
             )
             .child(div().flex_grow(1.).h(px(1.)))
-            .child(nav_svg(SVG_CLOSE, 13., 0x6f6f77))
+            .child(
+                div()
+                    .id("win-close")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|_this, _ev, _window, _cx| {
+                        #[cfg(windows)]
+                        tray::hide_main();
+                    }))
+                    .child(nav_svg(SVG_CLOSE, 13., 0x6f6f77)),
+            )
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1109,27 +1119,39 @@ impl NiuDrop {
                         ring(
                             164.,
                             0xeaeaee,
-                            div()
-                                .w(px(76.))
-                                .h(px(76.))
-                                .rounded_full()
-                                .bg(rgb(0xf2f2f4))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
+                            // 本机圆盘：呼吸式放大缩小动画
+                            div().with_animation(
+                                "hub-breath",
+                                Animation::new(Duration::from_millis(1900))
+                                    .repeat()
+                                    .with_easing(pulsating_between(0.0, 1.0)),
+                                move |_el, t| {
+                                    let halo = 74.0 + t * 14.0;
+                                    let disc = 56.0 + t * 7.0;
+                                    let icon = 23.0 + t * 3.0;
                                     div()
-                                        .w(px(58.))
-                                        .h(px(58.))
+                                        .w(px(halo))
+                                        .h(px(halo))
                                         .rounded_full()
-                                        .bg(rgb(0xf7f7f8))
-                                        .border_1()
-                                        .border_color(rgb(PRIMARY))
+                                        .bg(rgb(0xf2f2f4))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .child(device_svg(host, 24., FG)),
-                                ),
+                                        .child(
+                                            div()
+                                                .w(px(disc))
+                                                .h(px(disc))
+                                                .rounded_full()
+                                                .bg(rgb(0xf7f7f8))
+                                                .border_1()
+                                                .border_color(rgb(PRIMARY))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(device_svg(host, icon, FG)),
+                                        )
+                                },
+                            ),
                         ),
                     )),
             )
@@ -1159,6 +1181,8 @@ impl NiuDrop {
             radar = radar
                 .child(
                     div()
+                        .id(("peer-disc", i))
+                        .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 25.0))
                         .top(px(py_c - 25.0))
@@ -1171,6 +1195,11 @@ impl NiuDrop {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .hover(|s| {
+                            s.bg(rgb(0xf1f1f4))
+                                .border_color(rgb(PRIMARY))
+                                .shadow_md()
+                        })
                         .child(device_svg(kind, 24., FG)),
                 )
                 .child(
@@ -2504,10 +2533,7 @@ impl NiuDrop {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(18.))
-                                    .text_color(rgb(WHITE))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child("N"),
+                                    .child(nav_svg(SVG_NIU_LOGO, 30., 0xffffff)),
                             )
                             .child(
                                 div()
@@ -2918,7 +2944,23 @@ fn main() {
                 is_resizable: false,
                 ..Default::default()
             },
-            move |_window, cx| {
+            move |window, cx| {
+                #[cfg(windows)]
+                {
+                    if let Some(h) = winfloat::hwnd_of(window) {
+                        tray::set_main(h);
+                        tray::start();
+                    }
+                    window.on_window_should_close(cx, |_window, _cx| {
+                        if tray::is_quitting() {
+                            true
+                        } else {
+                            // 点标题栏 × / Alt+F4：隐藏到托盘而不是退出
+                            tray::hide_main();
+                            false
+                        }
+                    });
+                }
                 let tx_for_poll = tx_main.clone();
                 let entity = cx.new(|cx| {
                     let mut app = NiuDrop {
@@ -3026,6 +3068,8 @@ fn main() {
                         if hwnd != 0 {
                             winfloat::setup(hwnd);
                             winfloat::hide(hwnd);
+                            #[cfg(windows)]
+                            tray::set_float(hwnd);
                         }
                         cx.new(|cx| FloatView::new(main_entity.clone(), hwnd, cx))
                     },
@@ -3340,5 +3384,188 @@ mod winfloat {
     pub fn show(_hwnd: isize, _edge: &str, _w: f32, _h: f32) {}
     pub fn is_dragging() -> bool {
         false
+    }
+}
+
+#[cfg(windows)]
+mod tray {
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Shell::{
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+        Shell_NotifyIconW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    use windows_sys::core::PCWSTR;
+
+    static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+    static FLOAT_HWND: AtomicIsize = AtomicIsize::new(0);
+    static QUITTING: AtomicBool = AtomicBool::new(false);
+    static STARTED: AtomicBool = AtomicBool::new(false);
+
+    const WM_TRAY: u32 = WM_APP + 1;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn set_main(hwnd: isize) {
+        MAIN_HWND.store(hwnd, Ordering::SeqCst);
+    }
+
+    pub fn set_float(hwnd: isize) {
+        FLOAT_HWND.store(hwnd, Ordering::SeqCst);
+    }
+
+    pub fn is_quitting() -> bool {
+        QUITTING.load(Ordering::SeqCst)
+    }
+
+    /// 点 × 时隐藏主窗口到托盘
+    pub fn hide_main() {
+        let h = MAIN_HWND.load(Ordering::SeqCst);
+        if h != 0 {
+            unsafe {
+                ShowWindow(h as HWND, SW_HIDE);
+            }
+        }
+    }
+
+    pub fn show_main() {
+        let h = MAIN_HWND.load(Ordering::SeqCst);
+        if h != 0 {
+            unsafe {
+                ShowWindow(h as HWND, SW_SHOWNORMAL);
+                SetWindowPos(h as HWND, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetWindowPos(h as HWND, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetForegroundWindow(h as HWND);
+            }
+        }
+    }
+
+    fn quit() {
+        QUITTING.store(true, Ordering::SeqCst);
+        unsafe {
+            let m = MAIN_HWND.load(Ordering::SeqCst);
+            if m != 0 {
+                PostMessageW(m as HWND, WM_CLOSE, 0, 0);
+            }
+            let f = FLOAT_HWND.load(Ordering::SeqCst);
+            if f != 0 {
+                PostMessageW(f as HWND, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+
+    unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe {
+            match msg {
+                WM_TRAY => {
+                    let ev = (lparam & 0xffff) as u32;
+                    if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                        show_main();
+                    } else if ev == WM_RBUTTONUP {
+                        let mut pt = POINT { x: 0, y: 0 };
+                        GetCursorPos(&mut pt);
+                        let menu = CreatePopupMenu();
+                        if !menu.is_null() {
+                            let a = wide("显示主窗口");
+                            let b = wide("退出 NiuDrop");
+                            AppendMenuW(menu, MF_STRING, 1, a.as_ptr());
+                            AppendMenuW(menu, MF_STRING, 2, b.as_ptr());
+                            SetForegroundWindow(hwnd);
+                            let cmd = TrackPopupMenu(
+                                menu,
+                                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                pt.x,
+                                pt.y,
+                                0,
+                                hwnd,
+                                std::ptr::null(),
+                            );
+                            DestroyMenu(menu);
+                            if cmd == 1 {
+                                show_main();
+                            } else if cmd == 2 {
+                                quit();
+                            }
+                        }
+                    }
+                    0
+                }
+                WM_DESTROY => {
+                    PostQuitMessage(0);
+                    0
+                }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            }
+        }
+    }
+
+    /// 启动托盘线程（隐藏消息窗口 + 任务栏托盘图标）
+    pub fn start() {
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::Builder::new()
+            .name("niudrop-tray".into())
+            .spawn(|| unsafe {
+                let hinst = GetModuleHandleW(std::ptr::null());
+                let cls = wide("NiuDropTrayWnd");
+                let wc = WNDCLASSW {
+                    style: 0,
+                    lpfnWndProc: Some(wnd_proc),
+                    cbClsExtra: 0,
+                    cbWndExtra: 0,
+                    hInstance: hinst,
+                    hIcon: std::ptr::null_mut(),
+                    hCursor: std::ptr::null_mut(),
+                    hbrBackground: std::ptr::null_mut(),
+                    lpszMenuName: std::ptr::null(),
+                    lpszClassName: cls.as_ptr(),
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    0,
+                    cls.as_ptr(),
+                    cls.as_ptr(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    hinst,
+                    std::ptr::null_mut(),
+                );
+                if hwnd.is_null() {
+                    return;
+                }
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = hwnd;
+                nid.uID = 1;
+                nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+                nid.uCallbackMessage = WM_TRAY;
+                nid.hIcon = LoadIconW(hinst, 1 as PCWSTR);
+                if nid.hIcon.is_null() {
+                    nid.hIcon = LoadIconW(std::ptr::null_mut(), 32512 as PCWSTR);
+                }
+                let tip = wide("NiuDrop");
+                for (i, ch) in tip.iter().enumerate().take(127) {
+                    nid.szTip[i] = *ch;
+                }
+                Shell_NotifyIconW(NIM_ADD, &nid);
+
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+            })
+            .ok();
     }
 }
