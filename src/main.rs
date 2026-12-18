@@ -212,6 +212,41 @@ fn local_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
+/// 选择接收文件夹（Windows 原生文件夹选择框）
+#[cfg(windows)]
+fn pick_folder() -> Option<String> {
+    unsafe {
+        use windows_sys::Win32::UI::Shell::{
+            BIF_EDITBOX, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, ILFree,
+            SHBrowseForFolderW, SHGetPathFromIDListW,
+        };
+        let title: Vec<u16> = "选择接收文件夹".encode_utf16().chain(std::iter::once(0)).collect();
+        let mut display = [0u16; 260];
+        let mut bi: BROWSEINFOW = std::mem::zeroed();
+        bi.hwndOwner = tray::main_hwnd() as windows_sys::Win32::Foundation::HWND;
+        bi.pszDisplayName = display.as_mut_ptr();
+        bi.lpszTitle = title.as_ptr();
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+        let pidl = SHBrowseForFolderW(&bi);
+        if pidl.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 260];
+        let ok = SHGetPathFromIDListW(pidl, buf.as_mut_ptr());
+        ILFree(pidl as *const _);
+        if ok == 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+}
+
+#[cfg(not(windows))]
+fn pick_folder() -> Option<String> {
+    None
+}
+
 fn worker_exe(name: &str) -> PathBuf {
     // 安装版：worker 与主程序同目录，由安装包一起部署
     let exe = std::env::current_exe().unwrap_or_default();
@@ -2155,7 +2190,38 @@ impl NiuDrop {
                             .text_color(rgb(0x3a3a40))
                             .child("接收文件夹"),
                     )
-                    .child(div().w_full().h(px(34.)).child(self.folder_edit.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .min_w_0()
+                                    .h(px(34.))
+                                    .child(self.folder_edit.clone()),
+                            )
+                            .child(
+                                chip_button(("browsefolder", 1), "浏览")
+                                    .hover(|s| s.bg(rgb(0xf0f0f2)))
+                                    .active(|s| s.bg(rgb(0xe2e2e6)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        #[cfg(windows)]
+                                        {
+                                            tray::set_dialog_open(true);
+                                            let picked = pick_folder();
+                                            tray::set_dialog_open(false);
+                                            if let Some(p) = picked {
+                                                this.folder_edit.update(cx, |e, _| e.reset(p));
+                                                cx.notify();
+                                            }
+                                        }
+                                    })),
+                            ),
+                    )
                     .child(
                         div()
                             .flex()
@@ -2170,6 +2236,8 @@ impl NiuDrop {
                                     .items_center()
                                     .rounded(px(8.))
                                     .bg(rgb(PRIMARY))
+                                    .hover(|s| s.bg(rgb(0x44444c)))
+                                    .active(|s| s.bg(rgb(0x1c1c21)))
                                     .text_color(rgb(WHITE))
                                     .text_size(px(12.5))
                                     .cursor_pointer()
@@ -3238,7 +3306,10 @@ fn main() {
                         app.activation_sub = Some(cx.observe_window_activation(
                             window,
                             |_app, window, _cx| {
-                                if !window.is_window_active() && !tray::is_quitting() {
+                                if !window.is_window_active()
+                                    && !tray::is_quitting()
+                                    && !tray::dialog_open()
+                                {
                                     tray::hide_main_auto();
                                 }
                             },
@@ -3248,7 +3319,7 @@ fn main() {
                 // 拖动文件时弹出的悬浮投递框（默认隐藏，检测到拖动文件时显示）
                 let main_entity = entity.clone();
                 let fb = Bounds::new(
-                    gpui::point(px(100.0), px(100.0)),
+                    gpui::point(px(-10000.0), px(-10000.0)),
                     size(px(FLOAT_W), px(FLOAT_H)),
                 );
                 cx.open_window(
@@ -3257,7 +3328,6 @@ fn main() {
                         titlebar: None,
                         kind: WindowKind::PopUp,
                         focus: false,
-                        show: false,
                         is_minimizable: false,
                         is_resizable: false,
                         window_background: gpui::WindowBackgroundAppearance::Transparent,
@@ -3760,6 +3830,7 @@ mod tray {
     static STARTED: AtomicBool = AtomicBool::new(false);
     static FOUND: AtomicIsize = AtomicIsize::new(0);
     static LAST_AUTOHIDE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    static DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 
     const WM_TRAY: u32 = WM_APP + 1;
 
@@ -3825,6 +3896,18 @@ mod tray {
 
     pub fn is_quitting() -> bool {
         QUITTING.load(Ordering::SeqCst)
+    }
+
+    pub fn main_hwnd() -> isize {
+        MAIN_HWND.load(Ordering::SeqCst)
+    }
+
+    pub fn set_dialog_open(open: bool) {
+        DIALOG_OPEN.store(open, Ordering::SeqCst);
+    }
+
+    pub fn dialog_open() -> bool {
+        DIALOG_OPEN.load(Ordering::SeqCst)
     }
 
     /// 点 × 时隐藏主窗口到托盘
