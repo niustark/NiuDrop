@@ -60,7 +60,7 @@ nekodrop-transfer = { path = "crates/nekodrop-transfer" }
 
 [package]
 name = "niudrop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 
 [[bin]]
