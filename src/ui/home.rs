@@ -440,6 +440,81 @@ impl NiuDrop {
         }
         col = col.child(radar);
 
+        // 超过 4GB 大文件的发送前确认
+        if let Some((_, _, _, big)) = self.large_confirm.clone() {
+            col = col.child(
+                div()
+                    .w_full()
+                    .card_style()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(FG))
+                            .child(format!("包含 {big} 个超过 4GB 的文件")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .child("部分手机存储（FAT32）无法保存超过 4GB 的单个文件，发送可能中途失败，是否继续？"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .id("big-send-ok")
+                                    .h(px(30.))
+                                    .px(px(14.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .bg(rgb(PRIMARY))
+                                    .text_color(rgb(WHITE))
+                                    .text_size(px(12.5))
+                                    .cursor_pointer()
+                                    .child("继续发送")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some((proto, peer_id, files, _)) = this.large_confirm.take() {
+                                            this.send_retried = false;
+                                            this.dispatch_send(&proto, peer_id, files, cx);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("big-send-cancel")
+                                    .h(px(30.))
+                                    .px(px(14.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(0xdedee3))
+                                    .bg(rgb(WHITE))
+                                    .text_color(rgb(0x3a3a40))
+                                    .text_size(px(12.5))
+                                    .cursor_pointer()
+                                    .child("取消")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.large_confirm = None;
+                                        this.notice = "已取消发送".into();
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+
         // 接收确认 / 进度
         if let Some(inc) = self.incoming.as_ref() {
             let sender = inc.sender.clone();

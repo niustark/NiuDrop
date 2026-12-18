@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod input;
+mod sound;
 mod xiaomi_login;
 mod ui;
 use ui::*;
@@ -133,6 +134,8 @@ struct Settings {
     keep_file_time: bool,
     /// 收到文件后：按文件类型分类
     sort_files: bool,
+    /// 发送/接收完成提示音
+    sound: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -150,6 +153,7 @@ impl Default for Settings {
             copy_received_text: false,
             keep_file_time: false,
             sort_files: false,
+            sound: true,
         }
     }
 }
@@ -420,6 +424,50 @@ struct NiuDrop {
     update_info: Option<(String, String, bool)>,
     update_dismissed: bool,
     activation_sub: Option<gpui::Subscription>,
+    /// 最近一次发送任务（proto、peer_id、files），用于失败后自动重试
+    last_send: Option<(String, String, Vec<String>)>,
+    /// 当前这次发送是否已经自动重试过（只重试一次）
+    send_retried: bool,
+    /// 超过 4GB 大文件发送前的确认（proto、peer_id、files、超大文件数）
+    large_confirm: Option<(String, String, Vec<String>, usize)>,
+    /// 是否已阻止系统睡眠（传输进行中）
+    keep_awake: bool,
+}
+
+/// 单文件超过此大小发送前提示确认（FAT32 存储等无法保存 >4GB 的单个文件）
+const BIG_FILE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+
+/// 传输进行中阻止系统进入睡眠/息屏挂起；结束或退出时恢复
+fn set_keep_awake(on: bool) {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Power::{
+            ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+        };
+        if on {
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        } else {
+            SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
+/// 把 worker 返回的失败原因翻译成用户能看懂的话
+fn friendly_fail_reason(reason: &str) -> String {
+    let r = reason.trim();
+    let low = r.to_ascii_lowercase();
+    let net = ["timed out", "timeout", "connection", "reset", "closed", "broken pipe", "unexpected eof", "os error 10", "os error 64", "os error 10054", "os error 10060"];
+    if net.iter().any(|k| low.contains(k)) {
+        "连接中断（手机可能锁屏、离开了网络或退出了互传）".into()
+    } else if low.contains("only files") || low.contains("unsupported number") {
+        "文件类型或数量不受支持".into()
+    } else if r.is_empty() {
+        "未知错误".into()
+    } else {
+        r.to_string()
+    }
 }
 
 /// 把拖入/粘贴的路径展开为可发送的普通文件清单；目录递归收集其内部文件，忽略读不到/不存在的项。
@@ -615,7 +663,7 @@ impl NiuDrop {
             return;
         }
         for peer in targets {
-            self.send_files(peer.proto, peer.id.clone(), files.clone(), cx);
+            self.request_send(peer.proto, peer.id.clone(), files.clone(), cx);
         }
     }
 
@@ -632,7 +680,7 @@ impl NiuDrop {
             cx.notify();
             return;
         };
-        self.send_files(peer.proto, peer.id, files, cx);
+        self.request_send(peer.proto, peer.id, files, cx);
     }
 
     /// 右键设备：设为唯一的默认发送设备；再次右键取消
@@ -649,7 +697,30 @@ impl NiuDrop {
         cx.notify();
     }
 
-    fn send_files(&mut self, proto: &str, peer_id: String, files: Vec<String>, cx: &mut Context<Self>) {
+    /// 用户触发的发起入口：检查是否有超过 4GB 的大文件，有则先弹确认卡
+    fn request_send(&mut self, proto: &str, peer_id: String, files: Vec<String>, cx: &mut Context<Self>) {
+        let big = files
+            .iter()
+            .filter(|f| {
+                std::fs::metadata(f)
+                    .map(|m| m.len() >= BIG_FILE_LIMIT)
+                    .unwrap_or(false)
+            })
+            .count();
+        if big > 0 {
+            if self.large_confirm.is_none() {
+                self.large_confirm = Some((proto.to_string(), peer_id, files, big));
+                self.notice = format!("包含 {big} 个超过 4GB 的文件，确认后开始发送");
+                cx.notify();
+            }
+            return;
+        }
+        self.send_retried = false;
+        self.dispatch_send(proto, peer_id, files, cx);
+    }
+
+    /// 实际把发送命令下发给 worker（也用于自动重试）
+    fn dispatch_send(&mut self, proto: &str, peer_id: String, files: Vec<String>, cx: &mut Context<Self>) {
         let id = format!(
             "send-{}-{}",
             std::process::id(),
@@ -664,6 +735,7 @@ impl NiuDrop {
             .find(|p| p.id == peer_id)
             .map(|p| p.name.clone())
             .unwrap_or_else(|| peer_id.clone());
+        self.last_send = Some((proto.to_string(), peer_id.clone(), files.clone()));
         self.pending_send = Some((peer_name.clone(), files.clone()));
         self.send_active = true;
         self.send_asking = true;
@@ -678,6 +750,49 @@ impl NiuDrop {
         );
         self.notice = format!("正在发送 {} 个文件…", files.len());
         cx.notify();
+    }
+
+    /// 发送失败后自动重试一次（连接中断类错误）；返回是否已安排重试
+    fn try_auto_retry(&mut self, reason: &str, cx: &mut Context<Self>) -> bool {
+        if self.send_retried {
+            return false;
+        }
+        let low = reason.to_ascii_lowercase();
+        if ["cancel", "declined", "busy", "peer_gone", "unavailable", "invalid files", "only files"]
+            .iter()
+            .any(|k| low.contains(k))
+        {
+            return false;
+        }
+        let Some((proto, peer_id, files)) = self.last_send.clone() else {
+            return false;
+        };
+        if !self.peers.iter().any(|p| p.id == peer_id) {
+            return false;
+        }
+        self.send_retried = true;
+        self.notice = "发送中断，1 秒后自动重试…".into();
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1200))
+                .await;
+            let _ = weak.update(cx, |app, cx| {
+                if app.send_active || app.incoming.is_some() {
+                    return;
+                }
+                if !app.peers.iter().any(|p| p.id == peer_id) {
+                    app.notice = "设备已离线，自动重试取消".into();
+                    cx.notify();
+                    return;
+                }
+                app.dispatch_send(&proto, peer_id.clone(), files.clone(), cx);
+                app.notice = format!("发送中断，正在自动重试 {} 个文件…", files.len());
+                cx.notify();
+            });
+        })
+        .detach();
+        true
     }
 
     fn pump(&mut self, cx: &mut Context<Self>) {
@@ -867,6 +982,9 @@ impl NiuDrop {
                         self.incoming = None;
                     }
                     self.notice = format!("已收到 {} 个文件 → {}", names.len().max(1), folder);
+                    if self.settings.sound {
+                        sound::play();
+                    }
                 }
                 "lost" => {
                     if self.incoming.as_ref().is_none_or(|inc| Some(inc.id.as_str()) == v["id"].as_str() || v["id"].is_null()) {
@@ -900,7 +1018,7 @@ impl NiuDrop {
                             self.send_asking = false;
                         }
                     }
-                    self.notice = match state {
+                    let notice = match state {
                         "asking" => "等待对方确认…".into(),
                         "sending" => {
                             let d = v["done"].as_u64().unwrap_or(0);
@@ -952,12 +1070,23 @@ impl NiuDrop {
                                     self.history.truncate(50);
                                 }
                             }
+                            if self.settings.sound {
+                                sound::play();
+                            }
                             "已发送".into()
                         }
-                        "declined" => "对方拒绝了".into(),
-                        "failed" => format!("发送失败: {}", v["reason"].as_str().unwrap_or("")),
+                        "declined" => "对方拒绝了（可能是手机存储空间不足或已锁屏）".into(),
+                        "failed" => {
+                            let reason = v["reason"].as_str().unwrap_or("").to_string();
+                            if self.try_auto_retry(&reason, cx) {
+                                "发送中断，1 秒后自动重试…".into()
+                            } else {
+                                format!("发送失败：{}", friendly_fail_reason(&reason))
+                            }
+                        }
                         other => format!("发送: {other}"),
                     };
+                    self.notice = notice;
                 }
                 "log" => {
                     let msg = v["message"].as_str().unwrap_or("").trim().to_string();
@@ -1071,11 +1200,18 @@ impl NiuDrop {
         if dead {
             cx.notify();
         }
+        // 传输进行中阻止系统睡眠/息屏挂起，结束后恢复
+        let want_awake = self.send_active || self.incoming.is_some();
+        if self.keep_awake != want_awake {
+            self.keep_awake = want_awake;
+            set_keep_awake(want_awake);
+        }
     }
 }
 
 impl Drop for NiuDrop {
     fn drop(&mut self) {
+        set_keep_awake(false);
         self.stop_huawei();
         self.stop_xiaomi();
     }
@@ -1515,6 +1651,10 @@ fn main() {
                         update_info: None,
                         update_dismissed: false,
                         activation_sub: None,
+                        last_send: None,
+                        send_retried: false,
+                        large_confirm: None,
+                        keep_awake: false,
                     };
                     if app.settings.huawei {
                         app.start_huawei(cx);

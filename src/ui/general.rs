@@ -382,6 +382,67 @@ impl NiuDrop {
                 .child(float_col),
         );
 
+        // 传输完成提示音
+        let sound_on = self.settings.sound;
+        col = col.child(
+            div()
+                .w_full()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgb(LINE))
+                .px(px(14.))
+                .py(px(12.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(FG))
+                                .child("传输完成提示音"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(MUTED))
+                                .w_full()
+                                .child("发送或接收完成后播放提示音（程序内置生成）。"),
+                        ),
+                )
+                .when(sound_on, |row| {
+                    row.child(
+                        chip_button(("sound-test", 9), "试听").on_click(cx.listener(
+                            |_this, _, _, _| {
+                                crate::sound::play();
+                            },
+                        )),
+                    )
+                })
+                .child(
+                    div()
+                        .id("sw-sound")
+                        .cursor_pointer()
+                        .child(toggle_switch(sound_on))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings.sound = !this.settings.sound;
+                            save_settings(&this.settings);
+                            if this.settings.sound {
+                                crate::sound::play();
+                            }
+                            cx.notify();
+                        })),
+                ),
+        );
+
         // 默认发送设备
         let default_id = defaults.first().cloned();
         let default_peer = default_id.as_ref().and_then(|id| {
