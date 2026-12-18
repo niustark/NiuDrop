@@ -200,6 +200,12 @@ fn load_settings() -> Settings {
     if s.folder.eq_ignore_ascii_case(r"D:\Backup\Downloads\niudrop") {
         s.folder = r"D:\Backup\Downloads\Niudrop".into();
     }
+    // 默认发送设备只保留一个：多选时取最近设置的那一个
+    if s.default_devices.len() > 1 {
+        if let Some(last) = s.default_devices.last().cloned() {
+            s.default_devices = vec![last];
+        }
+    }
     s
 }
 
@@ -513,12 +519,13 @@ impl NiuDrop {
         }
     }
 
-    /// 右键设备：加入 / 移出默认发送设备
+    /// 右键设备：设为唯一的默认发送设备；再次右键取消
     fn toggle_default_device(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
-        if let Some(pos) = self.settings.default_devices.iter().position(|x| x == id) {
-            self.settings.default_devices.remove(pos);
+        if self.settings.default_devices.iter().any(|x| x == id) {
+            self.settings.default_devices.retain(|x| x != id);
             self.notice = format!("已取消默认发送设备：{name}");
         } else {
+            self.settings.default_devices.clear();
             self.settings.default_devices.push(id.to_string());
             self.notice = format!("已设为默认发送设备：{name}");
         }
@@ -1441,7 +1448,7 @@ impl NiuDrop {
             let peer_name_2 = p.name.clone();
             let peer_id_3 = p.id.clone();
             let peer_name_3 = p.name.clone();
-            let is_default = self.settings.default_devices.iter().any(|x| x == &p.id);
+            let is_default = self.settings.default_devices.first().is_some_and(|x| x == &p.id);
             radar = radar
                 .child(
                     div()
@@ -1471,10 +1478,10 @@ impl NiuDrop {
                             disc.child(
                                 div()
                                     .absolute()
-                                    .top(px(-4.))
-                                    .right(px(-4.))
-                                    .w(px(18.))
-                                    .h(px(18.))
+                                    .top(px(2.))
+                                    .right(px(2.))
+                                    .w(px(16.))
+                                    .h(px(16.))
                                     .rounded_full()
                                     .bg(rgb(PRIMARY))
                                     .border_1()
@@ -1484,7 +1491,7 @@ impl NiuDrop {
                                     .justify_center()
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(px(9.))
                                             .text_color(rgb(WHITE))
                                             .child("★"),
                                     ),
