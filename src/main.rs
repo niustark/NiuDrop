@@ -192,18 +192,45 @@ fn config_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// 旧版数据目录 %LOCALAPPDATA%\nekodrop 迁到 %LOCALAPPDATA%\NiuDrop，
-/// 避免改名后小米账号登录态、华为分享身份证书丢失（手机端会当成新电脑）。
+/// 程序数据目录：优先放安装目录下的 `data`（不写 C 盘用户目录）；
+/// 安装目录不可写时（例如 Program Files 受 UAC 限制）再退回 `%LOCALAPPDATA%\NiuDrop`。
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        let data = dir.join("data");
+        if std::fs::create_dir_all(&data).is_ok() {
+            let probe = data.join(".write-test");
+            if std::fs::write(&probe, b"1").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                return data;
+            }
+        }
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join("NiuDrop")
+}
+
+/// 把旧版数据（%LOCALAPPDATA%\NiuDrop 或更早的 %LOCALAPPDATA%\nekodrop）搬到安装目录，
+/// 避免改名/换目录后小米账号登录态、华为分享身份证书丢失（手机端会当成新电脑）。
 fn migrate_legacy_data() {
+    let target = data_dir();
+    if target.join("xiaomi-account").join("credentials.json").is_file() {
+        return;
+    }
     let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
         return;
     };
-    let new_dir = base.join("NiuDrop");
-    let old_dir = base.join("nekodrop");
-    if new_dir.exists() || !old_dir.is_dir() {
-        return;
+    for name in ["NiuDrop", "nekodrop"] {
+        let src = base.join(name);
+        if src.is_dir() {
+            let _ = copy_dir_all(&src, &target);
+            return;
+        }
     }
-    let _ = copy_dir_all(&old_dir, &new_dir);
 }
 
 fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {

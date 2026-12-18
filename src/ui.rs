@@ -168,7 +168,7 @@ pub(crate) fn show_license_file(name: &str, content: &str, notice: &mut String) 
     }
 }
 
-/// 读取共用的小米账号 ID（%LOCALAPPDATA%\NiuDrop\xiaomi-account\credentials.json）
+/// 读取共用的小米账号 ID（安装目录\data\xiaomi-account\credentials.json）
 pub(crate) fn xiaomi_account_label() -> String {
     xiaomi_login::account_label()
 }

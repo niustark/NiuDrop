@@ -27,6 +27,27 @@ fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
+/// 数据目录：与主程序一致，优先用安装目录下的 `data`，不可写时退回 `%LOCALAPPDATA%\NiuDrop`
+fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        let data = dir.join("data");
+        if std::fs::create_dir_all(&data).is_ok() {
+            let probe = data.join(".write-test");
+            if std::fs::write(&probe, b"1").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                return data;
+            }
+        }
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("NiuDrop")
+}
+
 /// The first 16 bytes of the key are the HMAC key for the whole.
 pub fn key_hash(public: &[u8]) -> [u8; 32] {
     hmac(&public[..public.len().min(16)], public)
@@ -47,8 +68,7 @@ impl Identity {
 
     /// The same file the Python worker used, so phones keep knowing this PC.
     pub fn default_path() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-        base.join("NiuDrop").join("huawei").join("identity.pem")
+        data_dir().join("huawei").join("identity.pem")
     }
 
     pub fn load(path: &Path) -> io::Result<Self> {

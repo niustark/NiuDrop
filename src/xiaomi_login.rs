@@ -34,10 +34,7 @@ const QR_URL: &str = "https://account.xiaomi.com/longPolling/loginUrl";
 const IDM_ORIGIN: &str = "https://idm.api.io.mi.com";
 
 pub fn base_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join("NiuDrop")
+    crate::data_dir()
 }
 
 pub fn account_dir() -> PathBuf {

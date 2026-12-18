@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent};
-use niudrop_plugin_sdk::PluginLaunchOptions;
+use crate::launch::LaunchOptions;
 use session::Session;
 use std::{collections::HashMap, net::IpAddr};
 use tokio::task::JoinSet;
@@ -89,9 +89,26 @@ fn scan(local: Ipv4Addr, prefix: u8, seen: mpsc::Sender<Seen>) -> Result<()> {
     mdns.shutdown()?;
     Ok(())
 }
+/// 账号数据目录：与主程序一致，优先用安装目录下的 `data`，不可写时退回 `%LOCALAPPDATA%\NiuDrop`
+fn data_dir() -> Result<PathBuf> {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        let data = dir.join("data");
+        if std::fs::create_dir_all(&data).is_ok() {
+            let probe = data.join(".write-test");
+            if std::fs::write(&probe, b"1").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                return Ok(data);
+            }
+        }
+    }
+    Ok(PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?).join("NiuDrop"))
+}
+
 fn load(rx: bool) -> Result<Account> {
-    let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?)
-        .join("NiuDrop");
+    let root = data_dir()?;
     if rx && root.join("xiaomi-account-receive/device.json").is_file() {
         let a = Account::load(root.join("xiaomi-account-receive"))?;
         ensure(a.kind == 21, "invalid receiver identity")?;
@@ -151,7 +168,7 @@ struct Pending {
     answer: watch::Sender<Option<bool>>,
     cancel: watch::Sender<bool>,
 }
-pub async fn run(opts: PluginLaunchOptions) -> Result<()> {
+pub async fn run(opts: LaunchOptions) -> Result<()> {
     let local: Ipv4Addr = opts.address.parse()?;
     let (seen, mut updates) = mpsc::channel(64);
     let prefix = opts.prefix;

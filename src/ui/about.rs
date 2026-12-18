@@ -160,7 +160,7 @@ impl NiuDrop {
                             .text_size(px(11.5))
                             .text_color(rgb(MUTED))
                             .w_full()
-                            .child("只做小米手机 / 华为平板 ↔ 电脑互传的轻量 Windows 客户端"),
+                            .child("只做小米 / 华为 手机 / 平板 ↔ 电脑互传的轻量 Windows 客户端"),
                     ),
             )
             // 项目链接

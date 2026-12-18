@@ -3239,14 +3239,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "niudrop-plugin-sdk"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "niudrop-transfer"
 version = "0.1.0"
 dependencies = [
@@ -3275,7 +3267,6 @@ dependencies = [
  "kcp",
  "md-5 0.10.6",
  "mdns-sd",
- "niudrop-plugin-sdk",
  "niudrop-transfer",
  "num-bigint",
  "p256",

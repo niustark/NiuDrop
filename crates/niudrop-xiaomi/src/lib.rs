@@ -4,13 +4,15 @@ use serde_json::{json, Value};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 mod engine;
 mod key;
+mod launch;
 pub use engine::run;
 pub use key::check as selftest;
+pub use launch::LaunchOptions;
 
 pub mod lyra;
 
 pub fn run_from_args(args: Vec<String>) -> std::process::ExitCode {
-    let opts = niudrop_plugin_sdk::PluginLaunchOptions::parse(&args);
+    let opts = LaunchOptions::parse(&args);
     if opts.extra_args.iter().any(|s| s == "--selftest") {
         return match selftest() {
             Ok(()) => {
