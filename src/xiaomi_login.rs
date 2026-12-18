@@ -11,7 +11,8 @@ use p256::pkcs8::EncodePrivateKey;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -126,8 +127,14 @@ fn parse_json(bytes: &[u8]) -> Result<Value, String> {
 }
 
 fn curl(args: &[&str]) -> Result<std::process::Output, String> {
+    // CREATE_NO_WINDOW：避免每次请求 curl 都弹出黑色控制台窗口
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = Command::new("curl.exe")
         .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("启动 curl 失败: {e}"))?;
     Ok(out)
@@ -565,7 +572,7 @@ fn run_login(tx: &Sender<(u8, Value)>, gen_id: u64) -> Result<String, String> {
     send_login_event(
         tx,
         gen_id,
-        json!({"event": "mi_login_qr", "path": img_s, "gen_id": gen_id}),
+        json!({"event": "mi_login_qr", "path": img_s, "gen": gen_id}),
     );
 
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
@@ -680,11 +687,11 @@ pub fn spawn_login(tx: Sender<(u8, Value)>) {
         Ok(uid) => send_login_event(
             &tx,
             gen_id,
-            json!({"event": "mi_login_ok", "uid": uid, "gen_id": gen_id}),
+            json!({"event": "mi_login_ok", "uid": uid, "gen": gen_id}),
         ),
         Err(msg) => {
             if is_current(gen_id) && msg != "已取消扫码" {
-                let _ = tx.send((0, json!({"event": "mi_login_err", "msg": msg, "gen_id": gen_id})));
+                let _ = tx.send((0, json!({"event": "mi_login_err", "msg": msg, "gen": gen_id})));
             }
         }
     });

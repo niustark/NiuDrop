@@ -2354,7 +2354,6 @@ impl NiuDrop {
 
     fn general_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let icon_choice = self.settings.device_icon.clone();
-        let show_speed = self.settings.show_speed;
         let drag_float = self.settings.drag_float;
         let edge_now = self.settings.dock_edge.clone();
                 let defaults = self.settings.default_devices.clone();
@@ -2591,54 +2590,6 @@ impl NiuDrop {
                 )
                 .child(div().flex_grow(1.).h(px(1.)))
                 .child(seg),
-        );
-
-        // 显示传输速度
-        col = col.child(
-            div()
-                .w_full()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(rgb(LINE))
-                .px(px(14.))
-                .py(px(12.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_grow(1.)
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(FG))
-                                .child("显示传输速度"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(rgb(MUTED))
-                                .w_full()
-                                .child("在进度旁显示每秒传输量。"),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("tg-speed")
-                        .cursor_pointer()
-                        .child(toggle_switch(show_speed))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.settings.show_speed = !this.settings.show_speed;
-                            save_settings(&this.settings);
-                            cx.notify();
-                        })),
-                ),
         );
 
         // 拖动文件时显示悬浮窗 + 默认停靠位置
