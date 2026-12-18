@@ -2063,8 +2063,7 @@ mod winfloat {
     use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetCursorPos, GetForegroundWindow, HWND_TOPMOST, SWP_NOACTIVATE,
-        SWP_SHOWWINDOW, SetWindowPos,
+        GetClassNameW, GetCursorPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
     };
 
     pub fn hwnd_of(window: &gpui::Window) -> Option<isize> {
@@ -2195,32 +2194,83 @@ mod winfloat {
         }
     }
 
-    fn fg_is_drag_source() -> bool {
+    static DRAG_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static DRAG_CANDIDATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static DRAG_PRESS_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    static DRAG_PRESS_Y: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    fn class_of(h: HWND) -> String {
         unsafe {
-            let fg = GetForegroundWindow();
-            if fg.is_null() {
-                return true;
+            let mut buf = [0u16; 128];
+            let n = GetClassNameW(h, buf.as_mut_ptr(), 128);
+            if n > 0 {
+                String::from_utf16_lossy(&buf[..n as usize])
+            } else {
+                String::new()
             }
-            let mut buf = [0u16; 64];
-            let n = GetClassNameW(fg, buf.as_mut_ptr(), 64);
-            if n <= 0 {
+        }
+    }
+
+    /// 光标当前是否落在资源管理器文件列表或桌面图标区域（DirectUIHWND / SysListView32）
+    fn over_file_view() -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) == 0 {
                 return false;
             }
-            let name = String::from_utf16_lossy(&buf[..n as usize]);
+            let w = WindowFromPoint(pt);
+            if w.is_null() {
+                return false;
+            }
+            let cls = class_of(w);
+            if !matches!(cls.as_str(), "DirectUIHWND" | "SysListView32") {
+                return false;
+            }
+            let root = GetAncestor(w, GA_ROOT);
+            if root.is_null() {
+                return false;
+            }
             matches!(
-                name.as_str(),
-                "CabinetWClass"
-                    | "Progman"
-                    | "WorkerW"
-                    | "Chrome_WidgetWin_1"
-                    | "ApplicationFrameWindow"
+                class_of(root).as_str(),
+                "CabinetWClass" | "Progman" | "WorkerW"
             )
         }
     }
 
+    /// 仅当“按下左键时在文件列表/桌面图标上，并且左键拖动超过阈值”才判定为拖文件，
+    /// 避免拖窗口、调窗口大小、选文字等按左键拖动操作误触发悬浮窗。
     pub fn is_dragging() -> bool {
+        use std::sync::atomic::Ordering;
         let down = unsafe { (GetAsyncKeyState(1) as u16 & 0x8000) != 0 };
-        down && fg_is_drag_source()
+        if !down {
+            DRAG_DOWN.store(false, Ordering::SeqCst);
+            DRAG_CANDIDATE.store(false, Ordering::SeqCst);
+            return false;
+        }
+        if !DRAG_DOWN.swap(true, Ordering::SeqCst) {
+            // 新一轮按下：记录按下位置，并判断是否按在文件/文件夹图标区域
+            unsafe {
+                let mut pt = POINT { x: 0, y: 0 };
+                let _ = GetCursorPos(&mut pt);
+                DRAG_PRESS_X.store(pt.x, Ordering::SeqCst);
+                DRAG_PRESS_Y.store(pt.y, Ordering::SeqCst);
+            }
+            DRAG_CANDIDATE.store(over_file_view(), Ordering::SeqCst);
+        }
+        if !DRAG_CANDIDATE.load(Ordering::SeqCst) {
+            return false;
+        }
+        // 需要拖动超过 6px 才算开始拖拽（避免长按 / 微动误触发）
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) == 0 {
+                return false;
+            }
+            let dx = pt.x as i64 - DRAG_PRESS_X.load(Ordering::SeqCst) as i64;
+            let dy = pt.y as i64 - DRAG_PRESS_Y.load(Ordering::SeqCst) as i64;
+            dx * dx + dy * dy >= 36
+        }
     }
 }
 

@@ -57,7 +57,7 @@ niudrop-transfer = { path = "crates/niudrop-transfer" }
 
 [package]
 name = "niudrop"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 
 [[bin]]
