@@ -295,6 +295,7 @@ struct NiuDrop {
     /// 新版本提示（tag、发布页链接、是否预览版）
     update_info: Option<(String, String, bool)>,
     update_dismissed: bool,
+    activation_sub: Option<gpui::Subscription>,
 }
 
 impl NiuDrop {
@@ -3100,7 +3101,17 @@ fn main() {
         let tx_main = tx.clone();
         let settings_main = settings.clone();
         // 初始位置先随便给个合法 bounds，窗口一创建就在 builder 里用 Win32 停靠到右下角
-        let bounds = Bounds::new(gpui::point(px(100.0), px(100.0)), size(px(468.0), px(700.0)));
+        let (init_x, init_y) = {
+            #[cfg(windows)]
+            {
+                winfloat::initial_main_pos()
+            }
+            #[cfg(not(windows))]
+            {
+                (100.0, 100.0)
+            }
+        };
+        let bounds = Bounds::new(gpui::point(px(init_x), px(init_y)), size(px(468.0), px(700.0)));
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -3166,6 +3177,7 @@ fn main() {
                         mi_last_try: None,
                         update_info: None,
                         update_dismissed: false,
+                        activation_sub: None,
                     };
                     if app.settings.huawei {
                         app.start_huawei(cx);
@@ -3219,6 +3231,20 @@ fn main() {
                     .detach();
                     app
                 });
+                // 主窗口失焦（点击桌面/其他程序空白处）时自动隐藏到托盘
+                #[cfg(windows)]
+                {
+                    entity.update(cx, |app, cx| {
+                        app.activation_sub = Some(cx.observe_window_activation(
+                            window,
+                            |_app, window, _cx| {
+                                if !window.is_window_active() && !tray::is_quitting() {
+                                    tray::hide_main_auto();
+                                }
+                            },
+                        ));
+                    });
+                }
                 // 拖动文件时弹出的悬浮投递框（默认隐藏，检测到拖动文件时显示）
                 let main_entity = entity.clone();
                 let fb = Bounds::new(
@@ -3231,6 +3257,7 @@ fn main() {
                         titlebar: None,
                         kind: WindowKind::PopUp,
                         focus: false,
+                        show: false,
                         is_minimizable: false,
                         is_resizable: false,
                         window_background: gpui::WindowBackgroundAppearance::Transparent,
@@ -3588,6 +3615,32 @@ mod winfloat {
         }
     }
 
+    /// 主窗口创建时的初始位置直接放在工作区右下角，避免先在左上角闪一下再挪过去
+    pub fn initial_main_pos() -> (f32, f32) {
+        unsafe {
+            let mut work = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            let ok = windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
+                windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA,
+                0,
+                &mut work as *mut _ as *mut core::ffi::c_void,
+                0,
+            );
+            if ok == 0 || work.right <= work.left || work.bottom <= work.top {
+                return (100.0, 100.0);
+            }
+            let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForSystem();
+            let scale = if dpi >= 96 { dpi as f32 / 96.0 } else { 1.0 };
+            let x = work.right as f32 / scale - 12.0 - 468.0;
+            let y = work.bottom as f32 / scale - 12.0 - 700.0;
+            (x.max(0.0), y.max(0.0))
+        }
+    }
+
     pub fn show(hwnd: isize, edge: &str, w_log: f32, h_log: f32) {
         unsafe {
             let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd as HWND);
@@ -3680,6 +3733,9 @@ mod winfloat {
     pub fn setup(_hwnd: isize) {}
     pub fn hide(_hwnd: isize) {}
     pub fn show(_hwnd: isize, _edge: &str, _w: f32, _h: f32) {}
+    pub fn initial_main_pos() -> (f32, f32) {
+        (100.0, 100.0)
+    }
     pub fn is_dragging() -> bool {
         false
     }
@@ -3703,6 +3759,7 @@ mod tray {
     static QUITTING: AtomicBool = AtomicBool::new(false);
     static STARTED: AtomicBool = AtomicBool::new(false);
     static FOUND: AtomicIsize = AtomicIsize::new(0);
+    static LAST_AUTOHIDE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
     const WM_TRAY: u32 = WM_APP + 1;
 
@@ -3780,9 +3837,20 @@ mod tray {
         }
     }
 
+    /// 点击其他程序/空白处导致失焦时隐藏主窗口
+    pub fn hide_main_auto() {
+        if let Ok(mut t) = LAST_AUTOHIDE.lock() {
+            *t = Some(std::time::Instant::now());
+        }
+        hide_main();
+    }
+
     pub fn show_main() {
         let h = MAIN_HWND.load(Ordering::SeqCst);
         if h != 0 {
+            if let Ok(mut t) = LAST_AUTOHIDE.lock() {
+                *t = None;
+            }
             unsafe {
                 ShowWindow(h as HWND, SW_SHOWNORMAL);
                 SetWindowPos(h as HWND, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
@@ -3818,7 +3886,15 @@ mod tray {
                             if IsWindowVisible(hw) != 0 && IsIconic(hw) == 0 {
                                 hide_main();
                             } else {
-                                show_main();
+                                // 点击托盘图标时窗口刚因失焦自动隐藏，这一下视为“关闭”而不是重新打开
+                                let just_auto_hidden = LAST_AUTOHIDE
+                                    .lock()
+                                    .ok()
+                                    .and_then(|t| *t)
+                                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(350));
+                                if !just_auto_hidden {
+                                    show_main();
+                                }
                             }
                         }
                     } else if ev == WM_RBUTTONUP {
