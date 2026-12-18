@@ -214,38 +214,50 @@ fn local_ipv4() -> Option<Ipv4Addr> {
 
 /// 选择接收文件夹（Windows 原生文件夹选择框）
 #[cfg(windows)]
-fn pick_folder() -> Option<String> {
-    unsafe {
+fn pick_folder_async(owner: isize, tx: Sender<(u8, Value)>) {
+    // 放到独立 STA 线程里调用 Shell 文件夹选择框，避免与 GPUI 主线程的 COM/渲染环境冲突；
+    // 不阻塞主线程，选完通过事件队列回传路径
+    std::thread::spawn(move || unsafe {
         use windows_sys::Win32::UI::Shell::{
             BIF_EDITBOX, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, ILFree,
             SHBrowseForFolderW, SHGetPathFromIDListW,
         };
+        #[link(name = "ole32")]
+        unsafe extern "system" {
+            fn CoInitializeEx(pv_reserved: *const core::ffi::c_void, co_init: u32) -> i32;
+            fn CoUninitialize();
+        }
+        let hr = CoInitializeEx(std::ptr::null(), 0x2);
         let title: Vec<u16> = "选择接收文件夹".encode_utf16().chain(std::iter::once(0)).collect();
         let mut display = [0u16; 260];
         let mut bi: BROWSEINFOW = std::mem::zeroed();
-        bi.hwndOwner = tray::main_hwnd() as windows_sys::Win32::Foundation::HWND;
+        bi.hwndOwner = owner as windows_sys::Win32::Foundation::HWND;
         bi.pszDisplayName = display.as_mut_ptr();
         bi.lpszTitle = title.as_ptr();
         bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
         let pidl = SHBrowseForFolderW(&bi);
-        if pidl.is_null() {
-            return None;
+        let result = if pidl.is_null() {
+            String::new()
+        } else {
+            let mut buf = [0u16; 260];
+            let ok = SHGetPathFromIDListW(pidl, buf.as_mut_ptr());
+            ILFree(pidl as *const _);
+            if ok == 0 {
+                String::new()
+            } else {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+                String::from_utf16_lossy(&buf[..len])
+            }
+        };
+        if hr >= 0 {
+            CoUninitialize();
         }
-        let mut buf = [0u16; 260];
-        let ok = SHGetPathFromIDListW(pidl, buf.as_mut_ptr());
-        ILFree(pidl as *const _);
-        if ok == 0 {
-            return None;
-        }
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
-        Some(String::from_utf16_lossy(&buf[..len]))
-    }
+        let _ = tx.send((0, json!({"event": "folder_picked", "path": result})));
+    });
 }
 
 #[cfg(not(windows))]
-fn pick_folder() -> Option<String> {
-    None
-}
+fn pick_folder_async(_owner: isize, _tx: Sender<(u8, Value)>) {}
 
 fn worker_exe(name: &str) -> PathBuf {
     // 安装版：worker 与主程序同目录，由安装包一起部署
@@ -541,6 +553,14 @@ impl NiuDrop {
                             model,
                             proto,
                         });
+                    }
+                }
+                "folder_picked" => {
+                    #[cfg(windows)]
+                    tray::set_dialog_open(false);
+                    let p = v["path"].as_str().unwrap_or("");
+                    if !p.is_empty() {
+                        self.folder_edit.update(cx, |e, _| e.reset(p.to_string()));
                     }
                 }
                 "update" => {
@@ -2212,12 +2232,7 @@ impl NiuDrop {
                                         #[cfg(windows)]
                                         {
                                             tray::set_dialog_open(true);
-                                            let picked = pick_folder();
-                                            tray::set_dialog_open(false);
-                                            if let Some(p) = picked {
-                                                this.folder_edit.update(cx, |e, _| e.reset(p));
-                                                cx.notify();
-                                            }
+                                            pick_folder_async(tray::main_hwnd(), this.tx.clone());
                                         }
                                     })),
                             ),
@@ -3318,9 +3333,11 @@ fn main() {
                 }
                 // 拖动文件时弹出的悬浮投递框（默认隐藏，检测到拖动文件时显示）
                 let main_entity = entity.clone();
+                // 首帧先放在主窗口内部、主窗口后面完成初始化绘制（用户看不到），随后移到屏幕外隐藏
+                let (mx, my) = winfloat::initial_main_pos();
                 let fb = Bounds::new(
-                    gpui::point(px(-10000.0), px(-10000.0)),
-                    size(px(FLOAT_W), px(FLOAT_H)),
+                    gpui::point(px(mx + 9.0), px(my + 9.0)),
+                    size(px(FLOAT_W - 20.0), px(FLOAT_H - 16.0)),
                 );
                 cx.open_window(
                     WindowOptions {
@@ -3330,16 +3347,21 @@ fn main() {
                         focus: false,
                         is_minimizable: false,
                         is_resizable: false,
-                        window_background: gpui::WindowBackgroundAppearance::Transparent,
+                        window_background: gpui::WindowBackgroundAppearance::Opaque,
                         ..Default::default()
                     },
                     move |window, cx| {
                         let hwnd = winfloat::hwnd_of(window).unwrap_or(0);
                         if hwnd != 0 {
                             winfloat::setup(hwnd);
-                            winfloat::hide(hwnd);
                             #[cfg(windows)]
-                            tray::set_float(hwnd);
+                            {
+                                tray::set_float(hwnd);
+                                let main_h = tray::main_hwnd();
+                                if main_h != 0 {
+                                    winfloat::place_behind(hwnd, main_h);
+                                }
+                            }
                         }
                         cx.new(|cx| FloatView::new(main_entity.clone(), hwnd, cx))
                     },
@@ -3372,6 +3394,18 @@ impl FloatView {
             if weak.update(cx, |v, cx| v.poll(cx)).is_err() {
                 break;
             }
+        })
+        .detach();
+        // 等首帧真正呈现后再移出屏幕，避免 GPUI 窗口从未在屏幕内绘制过导致空白
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(700))
+                .await;
+            let _ = weak.update(cx, |v, _cx| {
+                if !v.shown {
+                    winfloat::hide(v.hwnd);
+                }
+            });
         })
         .detach();
         Self {
@@ -3430,7 +3464,6 @@ impl Render for FloatView {
             if let Some(raw) = winfloat::hwnd_of(window) {
                 self.hwnd = raw;
                 winfloat::setup(raw);
-                winfloat::hide(raw);
             }
         }
         let (n, has_defaults, transfer, asking, peer, done, total, speed) = {
@@ -3645,9 +3678,8 @@ mod winfloat {
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST,
-        SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-        SW_HIDE, WS_BORDER, WS_DLGFRAME, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetClassNameW, GetForegroundWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        SetWindowPos,
     };
 
     pub fn hwnd_of(window: &gpui::Window) -> Option<isize> {
@@ -3659,29 +3691,36 @@ mod winfloat {
         Some(h.hwnd.get() as isize)
     }
 
-    pub fn setup(hwnd: isize) {
+    pub fn setup(_hwnd: isize) {
+        // 不要改动 GPUI 创建好的窗口样式，否则会导致窗口只显示白底、不绘制内容
+    }
+
+    pub fn place_behind(hwnd: isize, other: isize) {
         unsafe {
-            // 去掉窗口矩形边框，避免透明圆角外露出方框
-            let style = GetWindowLongPtrW(hwnd as HWND, GWL_STYLE);
-            SetWindowLongPtrW(
+            SetWindowPos(
                 hwnd as HWND,
-                GWL_STYLE,
-                style & !(WS_BORDER as isize) & !(WS_DLGFRAME as isize),
-            );
-            let ex = GetWindowLongPtrW(hwnd as HWND, GWL_EXSTYLE);
-            SetWindowLongPtrW(
-                hwnd as HWND,
-                GWL_EXSTYLE,
-                (ex & !(0x00000100isize) & !(0x00000200isize) & !(0x00020000isize))
-                    | WS_EX_TOOLWINDOW as isize
-                    | WS_EX_NOACTIVATE as isize,
+                other as HWND,
+                0,
+                0,
+                0,
+                0,
+                0x0001 | 0x0002 | SWP_NOACTIVATE,
             );
         }
     }
 
     pub fn hide(hwnd: isize) {
         unsafe {
-            ShowWindow(hwnd as HWND, SW_HIDE);
+            // 不用 ShowWindow(SW_HIDE)：GPUI 窗口重新显示后不会重绘内容，改成移到屏幕外
+            SetWindowPos(
+                hwnd as HWND,
+                std::ptr::null_mut(),
+                -10000,
+                -10000,
+                0,
+                0,
+                0x0001 | SWP_NOACTIVATE | 0x0004,
+            );
         }
     }
 
@@ -3763,6 +3802,13 @@ mod winfloat {
                 h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+            // 通知 GPUI 强制重绘一帧，避免显示后只有空白底
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd as HWND,
+                0x0404,
+                0,
+                0,
+            );
         }
     }
 
@@ -3801,6 +3847,7 @@ mod winfloat {
         None
     }
     pub fn setup(_hwnd: isize) {}
+    pub fn place_behind(_hwnd: isize, _other: isize) {}
     pub fn hide(_hwnd: isize) {}
     pub fn show(_hwnd: isize, _edge: &str, _w: f32, _h: f32) {}
     pub fn initial_main_pos() -> (f32, f32) {
