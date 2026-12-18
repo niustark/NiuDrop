@@ -54,6 +54,14 @@ impl NiuDrop {
             .w_full()
             .h(px(radar_h))
             .card_style()
+            .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
+                let files: Vec<String> = drop
+                    .paths()
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                this.send_dropped_files(files, cx);
+            }))
             .child(
                 div()
                     .absolute()
@@ -188,6 +196,9 @@ impl NiuDrop {
                                 .border_color(rgb(PRIMARY))
                                 .shadow_md()
                         })
+                        .drag_over::<ExternalPaths>(|s, _p, _w, _cx| {
+                            s.bg(rgb(0xd8f3e6)).border_color(rgb(0x7fd3b0))
+                        })
                         .child(device_svg(kind, 24., FG))
                         .when(is_default, |disc| {
                             disc.child(
@@ -218,6 +229,17 @@ impl NiuDrop {
                             move |this, _, _, cx| {
                                 this.toggle_default_device(&peer_id, &peer_name, cx);
                             }
+                        }))
+                        .on_drop(cx.listener({
+                            let peer_id = peer_id.clone();
+                            move |this, drop: &ExternalPaths, _, cx| {
+                                let files: Vec<String> = drop
+                                    .paths()
+                                    .iter()
+                                    .map(|p| p.to_string_lossy().to_string())
+                                    .collect();
+                                this.send_to_peer(&peer_id, files, cx);
+                            }
                         })),
                 )
                 .child(
@@ -247,6 +269,17 @@ impl NiuDrop {
                             move |this, _, _, cx| {
                                 this.toggle_default_device(&peer_id, &peer_name, cx);
                             }
+                        }))
+                        .on_drop(cx.listener({
+                            let peer_id = peer_id_2.clone();
+                            move |this, drop: &ExternalPaths, _, cx| {
+                                let files: Vec<String> = drop
+                                    .paths()
+                                    .iter()
+                                    .map(|p| p.to_string_lossy().to_string())
+                                    .collect();
+                                this.send_to_peer(&peer_id, files, cx);
+                            }
                         })),
                 )
                 .child(
@@ -271,6 +304,17 @@ impl NiuDrop {
                             let peer_name = peer_name_3.clone();
                             move |this, _, _, cx| {
                                 this.toggle_default_device(&peer_id, &peer_name, cx);
+                            }
+                        }))
+                        .on_drop(cx.listener({
+                            let peer_id = peer_id_3.clone();
+                            move |this, drop: &ExternalPaths, _, cx| {
+                                let files: Vec<String> = drop
+                                    .paths()
+                                    .iter()
+                                    .map(|p| p.to_string_lossy().to_string())
+                                    .collect();
+                                this.send_to_peer(&peer_id, files, cx);
                             }
                         })),
                 );

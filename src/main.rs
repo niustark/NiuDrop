@@ -422,6 +422,46 @@ struct NiuDrop {
     activation_sub: Option<gpui::Subscription>,
 }
 
+/// 把拖入/粘贴的路径展开为可发送的普通文件清单；目录递归收集其内部文件，忽略读不到/不存在的项。
+fn collect_dir_files(dir: &std::path::Path, out: &mut Vec<String>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.is_file() {
+            out.push(path.to_string_lossy().into_owned());
+        } else if meta.is_dir() {
+            collect_dir_files(&path, out);
+        }
+    }
+}
+
+fn expand_send_paths(paths: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in paths {
+        let p = std::path::Path::new(raw.trim());
+        let meta = match std::fs::metadata(p) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.is_file() {
+            out.push(p.to_string_lossy().into_owned());
+        } else if meta.is_dir() {
+            collect_dir_files(p, &mut out);
+        }
+    }
+    // 去重（保持顺序）
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|f| seen.insert(f.clone()));
+    out
+}
+
 impl NiuDrop {
     fn cmd_to(&mut self, proto: &str, v: Value) {
         let slot = if proto == "huawei" {
@@ -550,7 +590,10 @@ impl NiuDrop {
     }
 
     fn send_dropped_files(&mut self, files: Vec<String>, cx: &mut Context<Self>) {
+        let files = expand_send_paths(&files);
         if files.is_empty() {
+            self.notice = "文件夹里没有可发送的文件".into();
+            cx.notify();
             return;
         }
         let defaults = self.settings.default_devices.clone();
@@ -574,6 +617,22 @@ impl NiuDrop {
         for peer in targets {
             self.send_files(peer.proto, peer.id.clone(), files.clone(), cx);
         }
+    }
+
+    /// 直接拖到某个设备图标上：只发送到这台设备
+    fn send_to_peer(&mut self, peer_id: &str, files: Vec<String>, cx: &mut Context<Self>) {
+        let files = expand_send_paths(&files);
+        if files.is_empty() {
+            self.notice = "文件夹里没有可发送的文件".into();
+            cx.notify();
+            return;
+        }
+        let Some(peer) = self.peers.iter().find(|p| p.id == peer_id).cloned() else {
+            self.notice = "该设备已离线".into();
+            cx.notify();
+            return;
+        };
+        self.send_files(peer.proto, peer.id, files, cx);
     }
 
     /// 右键设备：设为唯一的默认发送设备；再次右键取消
@@ -2187,6 +2246,7 @@ mod tray {
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::Shell::{
         NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
         NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
@@ -2257,6 +2317,26 @@ mod tray {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// 光标是否落在指定窗口的矩形内
+    fn cursor_in_window(h: isize) -> bool {
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) == 0 {
+                return false;
+            }
+            let mut r = windows_sys::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetWindowRect(h as HWND, &mut r) == 0 {
+                return false;
+            }
+            pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom
+        }
+    }
+
     pub fn set_main(hwnd: isize) {
         MAIN_HWND.store(hwnd, Ordering::SeqCst);
     }
@@ -2291,12 +2371,39 @@ mod tray {
         }
     }
 
-    /// 点击其他程序/空白处导致失焦时隐藏主窗口
+    /// 失焦后延迟收回托盘：每 250ms 复核一次（最多 2 秒），
+    /// 拖拽中（左键按住）、窗口回到前台、或光标还停在主窗口上时不隐藏。
     pub fn hide_main_auto() {
-        if let Ok(mut t) = LAST_AUTOHIDE.lock() {
-            *t = Some(std::time::Instant::now());
-        }
-        hide_main();
+        let h = MAIN_HWND.load(Ordering::SeqCst);
+        std::thread::spawn(move || {
+            for _ in 0..8 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if QUITTING.load(Ordering::SeqCst) || DIALOG_OPEN.load(Ordering::SeqCst) || h == 0 {
+                    return;
+                }
+                // 左键仍按住（文件还在拖拽）：这一轮先不收，继续等
+                let held = unsafe { (GetAsyncKeyState(1) as u16 & 0x8000) != 0 };
+                if held {
+                    continue;
+                }
+                // 窗口重新回到前台：不隐藏
+                let fg = unsafe { GetForegroundWindow() };
+                if fg as isize == h {
+                    return;
+                }
+                // 光标还停在主窗口里（刚把文件拖进来）：不隐藏
+                if cursor_in_window(h) {
+                    return;
+                }
+                if let Ok(mut t) = LAST_AUTOHIDE.lock() {
+                    *t = Some(std::time::Instant::now());
+                }
+                unsafe {
+                    ShowWindow(h as HWND, SW_HIDE);
+                }
+                return;
+            }
+        });
     }
 
     pub fn show_main() {
@@ -2345,7 +2452,7 @@ mod tray {
                                     .lock()
                                     .ok()
                                     .and_then(|t| *t)
-                                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(350));
+                                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500));
                                 if !just_auto_hidden {
                                     show_main();
                                 }
