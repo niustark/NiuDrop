@@ -12,9 +12,20 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn current_gen() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
+pub fn cancel_login() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+}
 
 const SID: &str = "miconnect";
 const LOGIN_URL: &str = "https://account.xiaomi.com/pass/serviceLogin";
@@ -38,11 +49,41 @@ pub fn receive_dir() -> PathBuf {
 
 pub fn signed_in() -> bool {
     let d = account_dir();
-    d.join("credentials.json").is_file()
-        && d.join("device.json").is_file()
-        && d.join("device-key.pem").is_file()
-        && d.join("cert2.pem").is_file()
-        && d.join("cert3.pem").is_file()
+    for file in [
+        "credentials.json",
+        "device.json",
+        "device-key.pem",
+        "cert2.pem",
+        "cert3.pem",
+    ] {
+        if !d.join(file).is_file() {
+            return false;
+        }
+    }
+    let Ok(creds) = std::fs::read(d.join("credentials.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .ok_or(())
+    else {
+        return false;
+    };
+    let sid = creds["Sid"].as_str().unwrap_or("");
+    let uid = scalar(&creds, "UserId");
+    let security = creds["Security"].as_str().unwrap_or("");
+    let token = creds["ServiceToken"].as_str().unwrap_or("");
+    if sid != SID || uid.is_empty() || security.is_empty() || token.is_empty() {
+        return false;
+    }
+    let Ok(device) = std::fs::read(d.join("device.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .ok_or(())
+    else {
+        return false;
+    };
+    let did = device["DeviceId"].as_str().unwrap_or("");
+    let dtype = device["DeviceType"].as_i64().unwrap_or(0);
+    !did.is_empty() && matches!(dtype, 4 | 21)
 }
 
 pub fn account_label() -> String {
@@ -90,26 +131,6 @@ fn curl(args: &[&str]) -> Result<std::process::Output, String> {
         .output()
         .map_err(|e| format!("启动 curl 失败: {e}"))?;
     Ok(out)
-}
-
-fn get_with_cookie(url: &str, cookies: &Path) -> Result<Vec<u8>, String> {
-    let cookie_s = cookies.to_string_lossy().to_string();
-    let out = curl(&[
-        "-sS",
-        "-L",
-        "--ssl-no-revoke",
-        "-m",
-        "45",
-        "-b",
-        &cookie_s,
-        "-c",
-        &cookie_s,
-        url,
-    ])?;
-    if !out.status.success() {
-        return Err(format!("网络请求失败 (curl {})", out.status.code().unwrap_or(-1)));
-    }
-    Ok(out.stdout)
 }
 
 fn scalar(v: &Value, key: &str) -> String {
@@ -435,11 +456,17 @@ fn register_into(
     Ok(())
 }
 
-fn send_event(tx: &Sender<(u8, Value)>, v: Value) {
-    let _ = tx.send((0, v));
+fn is_current(gen_id: u64) -> bool {
+    GENERATION.load(Ordering::SeqCst) == gen_id
 }
 
-fn run_login(tx: &Sender<(u8, Value)>) -> Result<String, String> {
+fn send_login_event(tx: &Sender<(u8, Value)>, gen_id: u64, v: Value) {
+    if is_current(gen_id) {
+        let _ = tx.send((0, v));
+    }
+}
+
+fn run_login(tx: &Sender<(u8, Value)>, gen_id: u64) -> Result<String, String> {
     let dir = account_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建账号目录失败: {e}"))?;
     let jar = dir.join("login-cookies.txt");
@@ -532,39 +559,57 @@ fn run_login(tx: &Sender<(u8, Value)>) -> Result<String, String> {
     if !img_out.status.success() || !img_path.is_file() {
         return Err("下载登录二维码失败".into());
     }
-    send_event(
+    if !is_current(gen_id) {
+        return Err("已取消扫码".into());
+    }
+    send_login_event(
         tx,
-        json!({"event": "mi_login_qr", "path": img_s}),
+        gen_id,
+        json!({"event": "mi_login_qr", "path": img_s, "gen_id": gen_id}),
     );
 
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     let mut authorized: Option<Value> = None;
     while Instant::now() < deadline {
+        if !is_current(gen_id) {
+            return Err("已取消扫码".into());
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now()).as_secs();
+        if remaining == 0 {
+            break;
+        }
+        let max_time = remaining.min(50).max(1).to_string();
         let out = curl(&[
             "-sS",
             "-L",
             "--ssl-no-revoke",
             "--max-time",
-            "50",
+            &max_time,
             "-b",
             &jar_s,
             "-c",
             &jar_s,
             &lp,
         ])?;
-        if out.status.success() && !out.stdout.is_empty() {
-            if let Ok(v) = parse_json(&out.stdout) {
-                if v.get("location").and_then(Value::as_str).is_some() {
-                    authorized = Some(v);
-                    break;
-                }
-                if let Some(code) = v.get("code").and_then(Value::as_i64) {
-                    if code != 0 && code != 70016 && v.get("location").is_none() {
-                        // 部分中间状态也返回非 0，codes 70016 等继续轮询
-                    }
-                }
+        if !out.status.success() {
+            let code = out.status.code().unwrap_or(-1);
+            // curl 28 = 长轮询本轮超时，继续下一轮直到二维码过期
+            if code == 28 {
+                continue;
+            }
+            return Err(format!("扫码状态轮询失败 (curl {code})"));
+        }
+        if out.stdout.is_empty() {
+            continue;
+        }
+        let v = parse_json(&out.stdout)?;
+        if let Some(code) = v.get("code").and_then(Value::as_i64) {
+            if code != 0 {
+                return Err("小米账号未授权登录".into());
             }
         }
+        authorized = Some(v);
+        break;
     }
     let Some(auth) = authorized else {
         return Err("登录二维码已过期，请重新点击扫码登录".into());
@@ -590,7 +635,8 @@ fn run_login(tx: &Sender<(u8, Value)>) -> Result<String, String> {
     if !cb_out.status.success() {
         return Err("小米登录回调失败".into());
     }
-    let service_token = cookie_value(&jar, &["miconnect_serviceToken", "serviceToken"])
+    let service_token = cookie_value(&jar, &["miconnect_serviceToken"])
+        .or_else(|| cookie_value(&jar, &["serviceToken"]))
         .ok_or_else(|| "登录未返回 serviceToken".to_string())?;
     let creds = Creds {
         user_id: scalar(&auth, "userId"),
@@ -598,7 +644,7 @@ fn run_login(tx: &Sender<(u8, Value)>) -> Result<String, String> {
         security: scalar(&auth, "ssecurity"),
         service_token,
     };
-    if creds.user_id.is_empty() || creds.security.is_empty() {
+    if creds.user_id.is_empty() || creds.security.is_empty() || creds.service_token.is_empty() {
         return Err("登录返回的账号信息不完整".into());
     }
     let uid = creds.user_id.clone();
@@ -610,16 +656,36 @@ fn run_login(tx: &Sender<(u8, Value)>) -> Result<String, String> {
     Ok(uid)
 }
 
-pub fn spawn_login(tx: Sender<(u8, Value)>) {
-    std::thread::spawn(move || match run_login(&tx) {
-        Ok(uid) => send_event(
-            &tx,
-            json!({"event": "mi_login_ok", "uid": uid}),
-        ),
-        Err(msg) => send_event(&tx, json!({"event": "mi_login_err", "msg": msg})),
-    });
+pub fn self_test_register() -> Result<String, String> {
+    let dir = account_dir();
+    let text = std::fs::read_to_string(dir.join("credentials.json"))
+        .map_err(|e| format!("read credentials: {e}"))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("parse credentials: {e}"))?;
+    let creds = Creds {
+        user_id: scalar(&v, "UserId"),
+        c_user_id: scalar(&v, "CUserId"),
+        security: scalar(&v, "Security"),
+        service_token: scalar(&v, "ServiceToken"),
+    };
+    let tmp = std::env::temp_dir().join("niudrop_reg_test");
+    let _ = std::fs::remove_dir_all(&tmp);
+    register_into(&creds, &tmp, 4, "windows")?;
+    let cert3 = std::fs::read_to_string(tmp.join("cert3.pem")).map_err(|e| e.to_string())?;
+    Ok(format!("ok cert3_len={} csr_len={}", cert3.len(), std::fs::metadata(tmp.join("device.csr.pem")).map(|m| m.len()).unwrap_or(0)))
 }
 
-pub fn open_file(path: &str) {
-    let _ = Command::new("explorer.exe").arg(path).spawn();
+pub fn spawn_login(tx: Sender<(u8, Value)>) {
+    let gen_id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || match run_login(&tx, gen_id) {
+        Ok(uid) => send_login_event(
+            &tx,
+            gen_id,
+            json!({"event": "mi_login_ok", "uid": uid, "gen_id": gen_id}),
+        ),
+        Err(msg) => {
+            if is_current(gen_id) && msg != "已取消扫码" {
+                let _ = tx.send((0, json!({"event": "mi_login_err", "msg": msg, "gen_id": gen_id})));
+            }
+        }
+    });
 }
