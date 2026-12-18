@@ -2647,13 +2647,6 @@ impl NiuDrop {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
-                            .text_color(rgb(MUTED))
-                            .w_full()
-                            .child("Niudrop.9niu.top · GitHub niustark/Niudrop"),
-                    )
-                    .child(
-                        div()
                             .flex()
                             .flex_row()
                             .flex_wrap()
@@ -2671,49 +2664,12 @@ impl NiuDrop {
                                 )),
                             )
                             .child(
-                                chip_button(("lk3", 3), "更新日志").on_click(cx.listener(
-                                    |_, _, _, _| {
-                                        open_url("https://github.com/niustark/Niudrop/releases");
-                                    },
-                                )),
-                            )
-                            .child(
                                 chip_button(("lk4", 4), "发行版").on_click(cx.listener(
                                     |_, _, _, _| {
                                         open_url("https://github.com/niustark/Niudrop/releases");
                                     },
                                 )),
                             ),
-                    ),
-            )
-            // 更新设置
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .bg(rgb(WHITE))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(FG))
-                            .child("更新设置"),
-                    )
-                    .child(div().flex_grow(1.).h(px(1.)))
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(rgb(MUTED))
-                            .child("自动检查更新 · 包括预览版  ▾"),
                     ),
             )
             // 开源与许可
@@ -3852,7 +3808,7 @@ mod tray {
                 nid.uCallbackMessage = WM_TRAY;
                 nid.hIcon = LoadImageW(
                     hinst,
-                    1 as PCWSTR,
+                    2 as PCWSTR,
                     IMAGE_ICON,
                     0,
                     0,
