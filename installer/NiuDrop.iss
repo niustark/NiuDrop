@@ -37,10 +37,15 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "D:\Backup\Downloads\temp\niudrop-target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\Backup\Downloads\temp\niudrop-target\release\nekodrop-huaweishare.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\Backup\Downloads\temp\niudrop-target\release\nekodrop-xiaomi.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\Backup\Downloads\temp\niudrop-target\release\HuaweiShare.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\Backup\Downloads\temp\niudrop-target\release\XiaoMiShare.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; DestName: "README.md"; Flags: ignoreversion
+
+; 升级安装时清掉旧命名的 worker，避免目录里留下两个同名功能的 exe
+[InstallDelete]
+Type: files; Name: "{app}\nekodrop-huaweishare.exe"
+Type: files; Name: "{app}\nekodrop-xiaomi.exe"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -52,8 +57,10 @@ Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: no
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "KillNiuDrop"
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM nekodrop-huaweishare.exe"; Flags: runhidden; RunOnceId: "KillHuaweiWorker"
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM nekodrop-xiaomi.exe"; Flags: runhidden; RunOnceId: "KillXiaomiWorker"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM HuaweiShare.exe"; Flags: runhidden; RunOnceId: "KillHuaweiWorker"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM XiaoMiShare.exe"; Flags: runhidden; RunOnceId: "KillXiaomiWorker"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM nekodrop-huaweishare.exe"; Flags: runhidden; RunOnceId: "KillOldHuaweiWorker"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM nekodrop-xiaomi.exe"; Flags: runhidden; RunOnceId: "KillOldXiaomiWorker"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -78,8 +85,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    AddFwRule('NiuDrop Xiaomi receiver', ExpandConstant('{app}\nekodrop-xiaomi.exe'));
-    AddFwRule('NiuDrop Huawei share', ExpandConstant('{app}\nekodrop-huaweishare.exe'));
+    AddFwRule('NiuDrop Xiaomi receiver', ExpandConstant('{app}\XiaoMiShare.exe'));
+    AddFwRule('NiuDrop Huawei share', ExpandConstant('{app}\HuaweiShare.exe'));
     AddFwRule('NiuDrop App', ExpandConstant('{app}\NiuDrop.exe'));
   end;
 end;

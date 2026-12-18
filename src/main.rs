@@ -407,9 +407,9 @@ impl NiuDrop {
             self.hw_status = "未找到局域网 IPv4 地址".into();
             return;
         };
-        let exe = worker_exe("nekodrop-huaweishare.exe");
+        let exe = worker_exe("HuaweiShare.exe");
         if !exe.exists() {
-            self.hw_status = "缺少 nekodrop-huaweishare.exe".into();
+            self.hw_status = "缺少 HuaweiShare.exe".into();
             return;
         }
         let _ = std::fs::create_dir_all(&self.settings.folder);
@@ -444,9 +444,9 @@ impl NiuDrop {
             self.mi_status = "未找到局域网 IPv4 地址".into();
             return;
         };
-        let exe = worker_exe("nekodrop-xiaomi.exe");
+        let exe = worker_exe("XiaoMiShare.exe");
         if !exe.exists() {
-            self.mi_status = "缺少 nekodrop-xiaomi.exe".into();
+            self.mi_status = "缺少 XiaoMiShare.exe".into();
             return;
         }
         if !xiaomi_login::signed_in() {

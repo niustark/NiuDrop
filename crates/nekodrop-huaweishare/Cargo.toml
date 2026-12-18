@@ -7,6 +7,10 @@ edition.workspace = true
 license = "GPL-3.0-only"
 publish = false
 
+[[bin]]
+name = "HuaweiShare"
+path = "src/main.rs"
+
 [dependencies]
 aes-gcm = "0.10"
 base64.workspace = true
