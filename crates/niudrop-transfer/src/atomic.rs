@@ -77,7 +77,7 @@ impl AtomicTempFile {
             other => other?,
         };
         let (file, path) = tempfile::Builder::new()
-            .prefix(".nekodrop-")
+            .prefix(".niudrop-")
             .suffix(".part")
             .rand_bytes(16)
             .tempfile_in(&folder)?

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
 use express::*;
-use nekodrop_transfer::atomic::{AsyncAtomicTempFile, AtomicTempFile};
+use niudrop_transfer::atomic::{AsyncAtomicTempFile, AtomicTempFile};
 use std::collections::{BTreeMap, HashMap};
 use tokio::{fs::File, net::TcpSocket, task::JoinSet};
 use uuid::Uuid;
@@ -382,6 +382,8 @@ async fn loopback() -> Result<()> {
 async fn single_lane_phone() -> Result<()> {
     transfer_on(1).await
 }
+// 上游保留的多通道传输入口，当前调用方固定单通道，留作回归测试用
+#[allow(dead_code)]
 async fn transfer_on(lanes: u32) -> Result<()> {
     let ip = Ipv4Addr::LOCALHOST;
     let socket = UdpSocket::bind((ip, 0)).await?;

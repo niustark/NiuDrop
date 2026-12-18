@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent};
-use nekodrop_plugin_sdk::PluginLaunchOptions;
+use niudrop_plugin_sdk::PluginLaunchOptions;
 use session::Session;
 use std::{collections::HashMap, net::IpAddr};
 use tokio::task::JoinSet;
@@ -91,7 +91,7 @@ fn scan(local: Ipv4Addr, prefix: u8, seen: mpsc::Sender<Seen>) -> Result<()> {
 }
 fn load(rx: bool) -> Result<Account> {
     let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?)
-        .join("nekodrop");
+        .join("NiuDrop");
     if rx && root.join("xiaomi-account-receive/device.json").is_file() {
         let a = Account::load(root.join("xiaomi-account-receive"))?;
         ensure(a.kind == 21, "invalid receiver identity")?;

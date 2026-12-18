@@ -37,7 +37,7 @@ pub fn base_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_default()
-        .join("nekodrop")
+        .join("NiuDrop")
 }
 
 pub fn account_dir() -> PathBuf {

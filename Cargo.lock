@@ -3194,7 +3194,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "nekodrop-huaweishare"
+name = "new_debug_unreachable"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "niudrop"
+version = "0.1.2"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "gpui",
+ "gpui_platform",
+ "p256",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "niudrop-huaweishare"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
@@ -3216,16 +3239,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "nekodrop-plugin-sdk"
+name = "niudrop-plugin-sdk"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "thiserror",
 ]
 
 [[package]]
-name = "nekodrop-transfer"
+name = "niudrop-transfer"
 version = "0.1.0"
 dependencies = [
  "hex",
@@ -3240,7 +3262,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nekodrop-xiaomi"
+name = "niudrop-xiaomi"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
@@ -3253,8 +3275,8 @@ dependencies = [
  "kcp",
  "md-5 0.10.6",
  "mdns-sd",
- "nekodrop-plugin-sdk",
- "nekodrop-transfer",
+ "niudrop-plugin-sdk",
+ "niudrop-transfer",
  "num-bigint",
  "p256",
  "percent-encoding",
@@ -3268,29 +3290,6 @@ dependencies = [
  "tokio",
  "uuid",
  "x509-parser",
-]
-
-[[package]]
-name = "new_debug_unreachable"
-version = "1.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "niudrop"
-version = "0.1.2"
-dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "gpui",
- "gpui_platform",
- "p256",
- "raw-window-handle",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

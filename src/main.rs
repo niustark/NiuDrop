@@ -192,6 +192,34 @@ fn config_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// 旧版数据目录 %LOCALAPPDATA%\nekodrop 迁到 %LOCALAPPDATA%\NiuDrop，
+/// 避免改名后小米账号登录态、华为分享身份证书丢失（手机端会当成新电脑）。
+fn migrate_legacy_data() {
+    let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        return;
+    };
+    let new_dir = base.join("NiuDrop");
+    let old_dir = base.join("nekodrop");
+    if new_dir.exists() || !old_dir.is_dir() {
+        return;
+    }
+    let _ = copy_dir_all(&old_dir, &new_dir);
+}
+
+fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else {
+            let _ = std::fs::copy(entry.path(), target);
+        }
+    }
+    Ok(())
+}
+
 fn load_settings() -> Settings {
     let p = config_dir().join("settings.json");
     let mut s = std::fs::read_to_string(p)
@@ -856,7 +884,7 @@ impl NiuDrop {
                         if tag == TAG_HW {
                             if is_err {
                                 self.hw_status = if msg.contains("10048") || msg.to_ascii_lowercase().contains("addrinuse") {
-                                    "端口 5684 被占用（NekoDrop 的华为分享还在运行）· 退出 NekoDrop 后会自动重试".into()
+                                    "端口 5684 被占用（可能有其他华为分享程序在运行）· 端口释放后会自动重试".into()
                                 } else {
                                     format!("启动失败 · {shown}")
                                 };
@@ -932,7 +960,7 @@ impl NiuDrop {
                 dead = true;
             }
         }
-        // 端口被占用 / 子进程意外退出时，每 5 秒自动重试一次（例如退出 NekoDrop 后自动恢复）
+        // 端口被占用 / 子进程意外退出时，每 5 秒自动重试一次（例如端口释放后自动恢复）
         let retry_due = |t: Option<std::time::Instant>| {
             t.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5))
         };
@@ -1295,6 +1323,7 @@ fn main() {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let settings = load_settings();
+    migrate_legacy_data();
     let (tx, rx) = channel::<(u8, Value)>();
     // 启动后后台检查 GitHub Release 是否有新版本（有则顶部弹出更新提示条）
     {

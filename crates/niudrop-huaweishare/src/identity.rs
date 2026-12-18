@@ -48,7 +48,7 @@ impl Identity {
     /// The same file the Python worker used, so phones keep knowing this PC.
     pub fn default_path() -> PathBuf {
         let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-        base.join("nekodrop").join("huawei").join("identity.pem")
+        base.join("NiuDrop").join("huawei").join("identity.pem")
     }
 
     pub fn load(path: &Path) -> io::Result<Self> {

@@ -10,7 +10,7 @@ pub use key::check as selftest;
 pub mod lyra;
 
 pub fn run_from_args(args: Vec<String>) -> std::process::ExitCode {
-    let opts = nekodrop_plugin_sdk::PluginLaunchOptions::parse(&args);
+    let opts = niudrop_plugin_sdk::PluginLaunchOptions::parse(&args);
     if opts.extra_args.iter().any(|s| s == "--selftest") {
         return match selftest() {
             Ok(()) => {

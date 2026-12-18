@@ -120,7 +120,7 @@ impl Staged {
     pub fn write(&mut self, data: &[u8], last: bool) -> io::Result<()> {
         if self.open.is_none() {
             let mut file = Builder::new();
-            file.prefix(".nekodrop-").suffix(".part");
+            file.prefix(".niudrop-").suffix(".part");
             let temp = file.tempfile_in(&self.folder)?;
             // 分片只有 ~1.4KB，不缓冲的话每个分片一次系统调用，吞吐被卡在几 MB/s
             self.open = Some(BufWriter::with_capacity(1 << 20, temp));

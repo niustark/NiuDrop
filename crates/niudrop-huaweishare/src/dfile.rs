@@ -157,6 +157,8 @@ fn pack_ids(ids: &[u16]) -> Vec<u8> {
     ids.iter().flat_map(|i| i.to_be_bytes()).collect()
 }
 
+// 上游实现保留的分片加密/解密工具，当前收包路径未走到，留作协议完整性参考
+#[allow(dead_code)]
 fn seal_chunk(
     key: &Key,
     file: u16,
@@ -176,6 +178,7 @@ fn seal_chunk(
     frame.pack()
 }
 
+#[allow(dead_code)]
 fn open_chunk(key: &Key, frame: &Frame, sequence: u32) -> io::Result<Vec<u8>> {
     let mut plain = open_dfile(key, frame.payload.get(6..).unwrap_or_default())?;
     let data = plain.split_off(plain.len().min(8));

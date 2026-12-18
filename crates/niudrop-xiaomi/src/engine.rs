@@ -3,7 +3,7 @@
 //! and HTTP downloads restricted to the transport peer after approval.
 use super::*;
 use md5::{Digest, Md5};
-use nekodrop_transfer::{
+use niudrop_transfer::{
     atomic::{AsyncAtomicTempFile, AtomicTempFile},
     names::sanitize_incoming_name,
 };

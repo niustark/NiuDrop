@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Standalone worker: only JSON Lines crosses the desktop process boundary.
-use nekodrop_huaweishare::{
+use niudrop_huaweishare::{
     discovery::{self, Net, Peer, MULTICAST, PORT},
     files,
     identity::Identity,
@@ -67,7 +67,7 @@ impl Host {
         };
         // 每个 1422 字节分片都发一次进度会拖垮吞吐（JSON 序列化+管道写），节流到 ~10 次/秒
         let mut last_emit = Instant::now() - Duration::from_secs(1);
-        let mut progress = move |done: u64, total: u64| {
+        let progress = move |done: u64, total: u64| {
             let now = Instant::now();
             if now.duration_since(last_emit) >= Duration::from_millis(100) || done == total {
                 last_emit = now;
@@ -118,7 +118,7 @@ impl Host {
         };
         emit("send", json!({"id":id,"state":"asking"}));
         let mut last_emit = Instant::now() - Duration::from_millis(100);
-        let mut progress = move |done| {
+        let progress = move |done| {
             let now = Instant::now();
             // 每 1.4KB 分片都 emit 会把管道和界面刷爆，节流到 100ms 一次
             if now.duration_since(last_emit) >= Duration::from_millis(100) || done >= total {
@@ -188,7 +188,7 @@ fn commands() -> mpsc::Receiver<Value> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let (mut name, mut folder, mut address, mut prefix) =
-        ("nekodrop".to_string(), None, None, 24u8);
+        ("NiuDrop".to_string(), None, None, 24u8);
     while let Some(key) = args.next() {
         match key.as_str() {
             "--selftest" => {

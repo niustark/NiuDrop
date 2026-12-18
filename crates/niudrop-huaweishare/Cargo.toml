@@ -1,5 +1,5 @@
 [package]
-name = "nekodrop-huaweishare"
+name = "niudrop-huaweishare"
 version.workspace = true
 edition.workspace = true
 # A port of anDrop's Huawei runtime. A separate program: it must not link the

@@ -2,10 +2,10 @@
 resolver = "2"
 members = [
     ".",
-    "crates/nekodrop-plugin-sdk",
-    "crates/nekodrop-transfer",
-    "crates/nekodrop-xiaomi",
-    "crates/nekodrop-huaweishare",
+    "crates/niudrop-plugin-sdk",
+    "crates/niudrop-transfer",
+    "crates/niudrop-xiaomi",
+    "crates/niudrop-huaweishare",
 ]
 
 [workspace.package]
@@ -55,8 +55,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-nekodrop-plugin-sdk = { path = "crates/nekodrop-plugin-sdk" }
-nekodrop-transfer = { path = "crates/nekodrop-transfer" }
+niudrop-plugin-sdk = { path = "crates/niudrop-plugin-sdk" }
+niudrop-transfer = { path = "crates/niudrop-transfer" }
 
 [package]
 name = "niudrop"
