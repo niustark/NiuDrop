@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod input;
+mod xiaomi_login;
 use input::Edit;
 
 use gpui::prelude::*;
@@ -339,6 +340,7 @@ struct NiuDrop {
     pending_send: Option<(String, Vec<String>)>,
     hw_last_try: Option<std::time::Instant>,
     mi_last_try: Option<std::time::Instant>,
+    mi_logging_in: bool,
     /// 新版本提示（tag、发布页链接、是否预览版）
     update_info: Option<(String, String, bool)>,
     update_dismissed: bool,
@@ -427,13 +429,9 @@ impl NiuDrop {
             self.mi_status = "缺少 nekodrop-xiaomi.exe".into();
             return;
         }
-        let account = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("nekodrop")
-            .join("xiaomi-account");
-        if !account.join("device.json").exists() && !account.exists() {
-            self.mi_status = "未找到小米账号凭据（复用 NekoDrop 登录的 xiaomi-account）".into();
+        if !xiaomi_login::signed_in() {
+            self.mi_status = "未登录，点击扫码登录".into();
+            cx.notify();
             return;
         }
         let _ = std::fs::create_dir_all(&self.settings.folder);
@@ -467,7 +465,7 @@ impl NiuDrop {
             self.stop_huawei();
             self.hw_status = "已关闭".into();
         }
-        if self.settings.xiaomi && self.mi_child.is_none() {
+        if self.settings.xiaomi && self.mi_child.is_none() && xiaomi_login::signed_in() {
             self.start_xiaomi(cx);
         } else if !self.settings.xiaomi {
             self.stop_xiaomi();
@@ -561,6 +559,12 @@ impl NiuDrop {
                     let p = v["path"].as_str().unwrap_or("");
                     if !p.is_empty() {
                         self.folder_edit.update(cx, |e, _| e.reset(p.to_string()));
+                    }
+                }
+                "update_result" => {
+                    let msg = v["msg"].as_str().unwrap_or_default().to_string();
+                    if !msg.is_empty() {
+                        self.notice = msg;
                     }
                 }
                 "update" => {
@@ -821,6 +825,29 @@ impl NiuDrop {
                         }
                     }
                 }
+                "mi_login_qr" => {
+                    let path = v["path"].as_str().unwrap_or_default().to_string();
+                    self.mi_status = "等待手机扫码登录…".into();
+                    self.notice = "请用小米手机扫描二维码完成登录".into();
+                    if !path.is_empty() {
+                        xiaomi_login::open_file(&path);
+                    }
+                }
+                "mi_login_ok" => {
+                    let uid = v["uid"].as_str().unwrap_or_default().to_string();
+                    self.mi_logging_in = false;
+                    self.mi_status = "已登录".into();
+                    self.notice = format!("小米账号登录成功（{uid}）");
+                    if self.settings.xiaomi {
+                        self.start_xiaomi(cx);
+                    }
+                }
+                "mi_login_err" => {
+                    let msg = v["msg"].as_str().unwrap_or("未知错误").to_string();
+                    self.mi_logging_in = false;
+                    self.mi_status = "未登录".into();
+                    self.notice = format!("小米登录失败：{msg}");
+                }
                 _ => {}
             }
         }
@@ -858,6 +885,8 @@ impl NiuDrop {
             dead = true;
         }
         if self.settings.xiaomi
+            && !self.mi_logging_in
+            && xiaomi_login::signed_in()
             && self.mi_child.is_none()
             && self.mi_in.is_none()
             && retry_due(self.mi_last_try)
@@ -1027,24 +1056,7 @@ fn show_license_file(name: &str, content: &str, notice: &mut String) {
 
 /// 读取 NekoDrop 共用的小米账号 ID（%LOCALAPPDATA%\nekodrop\xiaomi-account\credentials.json）
 fn xiaomi_account_label() -> String {
-    let p = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join("nekodrop")
-        .join("xiaomi-account")
-        .join("credentials.json");
-    std::fs::read_to_string(p)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| {
-            let uid = &v["UserId"];
-            if let Some(n) = uid.as_u64() {
-                Some(n.to_string())
-            } else {
-                uid.as_str().filter(|s| !s.is_empty()).map(String::from)
-            }
-        })
-        .unwrap_or_else(|| "未登录".into())
+    xiaomi_login::account_label()
 }
 
 impl NiuDrop {
@@ -1747,6 +1759,8 @@ impl NiuDrop {
         let mi_status = self.mi_status.clone();
         let ip = self.ip.map(|i| i.to_string()).unwrap_or_else(|| "无".into());
         let mi_account = xiaomi_account_label();
+        let mi_signed = xiaomi_login::signed_in();
+        let mi_logging = self.mi_logging_in;
         let auto_accept = self.settings.auto_accept.clone();
         let copy_received_text = self.settings.copy_received_text;
         let keep_file_time = self.settings.keep_file_time;
@@ -1882,39 +1896,39 @@ impl NiuDrop {
                             .child(format!("小米账号 {mi_account}")),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(
-                                chip_button(("mi-logout", 1), "退出登录").on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.notice = "账号凭据与 NekoDrop 共用，请勿在此退出；如需切换请在 NekoDrop 里重新登录".into();
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                chip_button(("mi-refresh", 2), "刷新状态").on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.stop_xiaomi();
-                                        if this.settings.xiaomi {
-                                            this.start_xiaomi(cx);
+                        if mi_signed {
+                            chip_button(("mi-logout", 1), "退出登录").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.stop_xiaomi();
+                                    match xiaomi_login::logout() {
+                                        Ok(()) => {
+                                            this.mi_logging_in = false;
+                                            this.mi_status = "未登录".into();
+                                            this.notice = "已退出小米账号".into();
                                         }
-                                        this.notice = "已刷新小米互传状态".into();
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                chip_button(("mi-scan", 3), "手机→电脑扫码接收…").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.notice = "手机打开小米互传 / 文件管理→发送→我的笔记本，直接选本机发送即可".into();
-                                        cx.notify();
-                                    }),
-                                ),
-                            ),
+                                        Err(e) => {
+                                            this.notice = format!("退出登录失败：{e}");
+                                        }
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                        } else if mi_logging {
+                            chip_button(("mi-login", 2), "等待扫码…")
+                        } else {
+                            chip_button(("mi-login", 2), "扫码登录").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    if this.mi_logging_in {
+                                        return;
+                                    }
+                                    this.mi_logging_in = true;
+                                    this.mi_status = "正在获取登录二维码…".into();
+                                    this.notice = "正在向小米请求登录二维码…".into();
+                                    xiaomi_login::spawn_login(this.tx.clone());
+                                    cx.notify();
+                                },
+                            ))
+                        },
                     ),
             );
 
@@ -2637,7 +2651,7 @@ impl NiuDrop {
                 div()
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("关于与更新"),
+                    .child("关于"),
             )
             // 版本卡
             .child(
@@ -2691,6 +2705,12 @@ impl NiuDrop {
                                             )
                                             .child(
                                                 div()
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(MUTED))
+                                                    .child("牛投"),
+                                            )
+                                            .child(
+                                                div()
                                                     .text_size(px(11.5))
                                                     .text_color(rgb(MUTED))
                                                     .child("0.1.0"),
@@ -2722,19 +2742,12 @@ impl NiuDrop {
                                     .text_color(rgb(WHITE))
                                     .text_size(px(12.5))
                                     .cursor_pointer()
-                                    .child("更新")
+                                    .child("检查更新")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.notice = "当前已是最新版本 0.1.0（暂未接入在线更新）".into();
+                                        this.notice = "正在检查更新…".into();
+                                        spawn_update_check(this.tx.clone(), true);
                                         cx.notify();
                                     })),
-                            )
-                            .child(
-                                chip_button(("btn-changelog", 1), "更新内容").on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.notice = "0.1.0：仿 NekoDrop 界面 · 小米/华为系统分享互传 · 右下角停靠 · 配置存程序目录".into();
-                                        cx.notify();
-                                    },
-                                )),
                             ),
                     ),
             )
@@ -3096,6 +3109,61 @@ fn version_gt(a: &str, b: &str) -> bool {
     false
 }
 
+fn spawn_update_check(tx: Sender<(u8, Value)>, manual: bool) {
+    std::thread::spawn(move || {
+        let mut cmd = std::process::Command::new("curl.exe");
+        cmd.args([
+            "-sL",
+            "-m",
+            "10",
+            "-H",
+            "User-Agent: NiuDrop",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "https://api.github.com/repos/niustark/Niudrop/releases?per_page=10",
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let cur = env!("CARGO_PKG_VERSION");
+        let mut found = false;
+        if let Ok(o) = cmd.output() {
+            if let Ok(text) = String::from_utf8(o.stdout) {
+                if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&text) {
+                    for r in arr {
+                        if r["draft"].as_bool().unwrap_or(false) {
+                            continue;
+                        }
+                        let tag = r["tag_name"].as_str().unwrap_or("").to_string();
+                        let clean = tag.trim_start_matches(['v', 'V']);
+                        if version_gt(clean, cur) {
+                            let _ = tx.send((
+                                0,
+                                json!({
+                                    "event": "update",
+                                    "tag": tag,
+                                    "url": r["html_url"].as_str().unwrap_or("https://github.com/niustark/Niudrop/releases"),
+                                    "prerelease": r["prerelease"].as_bool().unwrap_or(clean.contains('-'))
+                                }),
+                            ));
+                            if manual {
+                                let _ = tx.send((0, json!({"event": "update_result", "msg": format!("发现新版本 {tag}，点击顶部更新按钮前往下载")})));
+                            }
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if manual && !found {
+            let _ = tx.send((0, json!({"event": "update_result", "msg": format!("当前已是最新版本 {cur}")})));
+        }
+    });
+}
+
 fn main() {
     // 单实例：如果已经有 NiuDrop 在运行，直接把它的主窗口唤出来并退出本次启动
     #[cfg(windows)]
@@ -3258,6 +3326,7 @@ fn main() {
                         rail_open: true,
                         hw_last_try: None,
                         mi_last_try: None,
+                        mi_logging_in: false,
                         update_info: None,
                         update_dismissed: false,
                         activation_sub: None,
@@ -3422,7 +3491,11 @@ impl FloatView {
         }
         let (enabled, edge, transfer) = {
             let a = self.app.read(cx);
-            (a.settings.drag_float, a.settings.dock_edge.clone(), a.send_active)
+            (
+                a.settings.drag_float,
+                a.settings.dock_edge.clone(),
+                a.send_active || a.incoming.is_some(),
+            )
         };
         if !enabled && !transfer {
             if self.shown {
@@ -3466,7 +3539,7 @@ impl Render for FloatView {
                 winfloat::setup(raw);
             }
         }
-        let (n, has_defaults, transfer, asking, peer, done, total, speed) = {
+        let (n, has_defaults, transfer, asking, peer, done, total, speed, incoming) = {
             let a = self.app.read(cx);
             (
                 a.peers.len(),
@@ -3477,6 +3550,9 @@ impl Render for FloatView {
                 a.send_done,
                 a.send_total,
                 a.send_speed,
+                a.incoming.as_ref().map(|i| {
+                    (i.sender.clone(), i.done, i.total, i.speed, i.state)
+                }),
             )
         };
         let title = if has_defaults && n > 0 {
@@ -3587,6 +3663,112 @@ impl Render for FloatView {
                                 .overflow_hidden()
                                 .truncate()
                                 .child(send_title),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(rgb(0xe8e8ee))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(px(fill_w))
+                                        .rounded_full()
+                                        .bg(rgb(PRIMARY)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(rgb(MUTED))
+                                .overflow_hidden()
+                                .truncate()
+                                .child(meta),
+                        ),
+                );
+            return card;
+        }
+        if let Some((sender, done, total, speed, state)) = incoming {
+            let frac = if total > 0 {
+                (done as f32 / total as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let fill_w = (frac * 350.0).max(0.0);
+            let who = if sender.trim().is_empty() {
+                "手机".to_string()
+            } else {
+                sender
+            };
+            let recv_title = if state == 0 {
+                "手机正在推送文件…".to_string()
+            } else {
+                format!("正在接收来自 {} 的文件", who)
+            };
+            let meta = if state == 0 {
+                "等待确认接收…".to_string()
+            } else if total == 0 {
+                "准备中…".to_string()
+            } else {
+                let pct = frac * 100.0;
+                let eta = if speed > 1024.0 && total > done {
+                    let secs = (total - done) as f64 / speed;
+                    if secs < 60.0 {
+                        format!("{:.0} 秒", secs.max(1.0))
+                    } else if secs < 3600.0 {
+                        format!("{} 分 {:02} 秒", (secs / 60.0) as u64, (secs % 60.0) as u64)
+                    } else {
+                        format!(
+                            "{} 时 {:02} 分",
+                            (secs / 3600.0) as u64,
+                            ((secs % 3600.0) / 60.0) as u64
+                        )
+                    }
+                } else {
+                    "--".to_string()
+                };
+                format!(
+                    "{:.0}% · {:.1}/{:.1} MB · {:.1} MB/s · 剩余 {}",
+                    pct,
+                    done as f64 / 1048576.0,
+                    total as f64 / 1048576.0,
+                    speed / 1048576.0,
+                    eta
+                )
+            };
+            card = card
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(56.))
+                        .h(px(56.))
+                        .rounded_full()
+                        .bg(rgb(0xf1f1f5))
+                        .child(
+                            div()
+                                .text_size(px(26.))
+                                .text_color(rgb(0x5a5a66))
+                                .child("↓"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .gap(px(7.))
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .overflow_hidden()
+                                .truncate()
+                                .child(recv_title),
                         )
                         .child(
                             div()

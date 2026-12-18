@@ -3280,12 +3280,17 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "niudrop"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
  "gpui",
  "gpui_platform",
+ "p256",
  "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
+ "uuid",
  "windows-sys 0.59.0",
 ]
 
