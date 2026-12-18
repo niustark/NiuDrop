@@ -135,7 +135,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            device_name: "NIU".into(),
+            device_name: "牛投".into(),
             folder: r"D:\Backup\Downloads\Niudrop".into(),
             huawei: true,
             xiaomi: true,
@@ -1232,7 +1232,7 @@ impl NiuDrop {
                     .text_color(rgb(FG))
                     .child("NiuDrop"),
             )
-            .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(CHARCOAL)))
+            .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x2f8f6b)))
             .child(
                 div()
                     .min_w_0()

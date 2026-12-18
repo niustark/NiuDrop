@@ -1,7 +1,7 @@
 ; NiuDrop 安装脚本（Inno Setup 7）
 
 #define MyAppName "NiuDrop"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppExeName "NiuDrop.exe"
 
 [Setup]
