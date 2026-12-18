@@ -1338,8 +1338,6 @@ impl NiuDrop {
         let peers_snapshot = self.peers.clone();
         let host = host_kind(&self.settings.device_icon);
         let cy = 165.0_f32;
-        let cx_ = 188.0_f32;
-        let radius = 100.0_f32;
         let mut radar = div()
             .relative()
             .w_full()
@@ -1433,13 +1431,23 @@ impl NiuDrop {
                     ),
             );
         for (i, p) in peers_snapshot.iter().take(8).enumerate() {
-            let angle = {
-                // 仿 9 宫格：从正上方开始按顺时针占据周围 8 个方位（上、右上、右、右下、下、左下、左、左上）
-                const SLOTS: [f32; 8] = [-90.0, -45.0, 0.0, 45.0, 90.0, 135.0, 180.0, -135.0];
-                SLOTS[i % 8].to_radians()
-            };
-            let px_c = cx_ + radius * angle.cos();
-            let py_c = cy + radius * angle.sin();
+            // 3×3 九宫格布局：中间是本机，周围 8 个位置按顺时针放设备，
+            // 每个设备都有独立的图标+名称+协议区域，多设备时不会互相遮挡。
+            const COLS: [f32; 3] = [62.0, 188.0, 314.0];
+            const ROWS: [f32; 3] = [60.0, 165.0, 270.0];
+            const SLOTS: [(usize, usize); 8] = [
+                (1, 0), // 上
+                (2, 0), // 右上
+                (2, 1), // 右
+                (2, 2), // 右下
+                (1, 2), // 下
+                (0, 2), // 左下
+                (0, 1), // 左
+                (0, 0), // 左上
+            ];
+            let (col, row) = SLOTS[i % 8];
+            let px_c = COLS[col];
+            let py_c = ROWS[row];
             let kind = peer_kind(p);
             let proto_label = if p.proto == "huawei" { "华为分享" } else { "小米互传" };
             let peer_id = p.id.clone();
@@ -1511,9 +1519,9 @@ impl NiuDrop {
                         .occlude()
                         .cursor_pointer()
                         .absolute()
-                        .left(px(px_c - 58.0))
+                        .left(px(px_c - 56.0))
                         .top(px(py_c + 28.0))
-                        .w(px(116.))
+                        .w(px(112.))
                         .flex()
                         .justify_center()
                         .overflow_hidden()
@@ -1540,9 +1548,9 @@ impl NiuDrop {
                         .occlude()
                         .cursor_pointer()
                         .absolute()
-                        .left(px(px_c - 58.0))
+                        .left(px(px_c - 56.0))
                         .top(px(py_c + 45.0))
-                        .w(px(116.))
+                        .w(px(112.))
                         .flex()
                         .justify_center()
                         .child(
@@ -2389,7 +2397,7 @@ impl NiuDrop {
             .as_ref()
             .and_then(|id| available.iter().find(|(pid, _)| pid == id))
             .map(|(_, name)| name.clone())
-            .unwrap_or_else(|| "暂无可添加的设备".to_string());
+            .unwrap_or_else(|| "附近暂无可选设备".to_string());
         let selected_for_add = selected_id.clone();
 
         let show_saved = self
@@ -2745,6 +2753,15 @@ impl NiuDrop {
         );
 
         // 默认发送设备
+        let default_id = defaults.first().cloned();
+        let default_peer = default_id.as_ref().and_then(|id| {
+            self.peers.iter().find(|p| &p.id == id).map(|p| {
+                (
+                    p.name.clone(),
+                    if p.proto == "huawei" { "华为分享" } else { "小米互传" },
+                )
+            })
+        });
         let avail_for_select = avail_ids.clone();
         let sel_now = selected_id.clone();
         let mut dev_card = div()
@@ -2770,9 +2787,100 @@ impl NiuDrop {
                     .text_size(px(11.5))
                     .text_color(rgb(MUTED))
                     .w_full()
-                    .child("通过悬浮窗、右键菜单或快捷键发送时，自动发给这些设备。离线时等待 12 秒。"),
+                    .child("拖到悬浮窗时自动发给默认设备；在首页右键设备也可以快速切换。"),
             );
-        let select_row = div()
+        if let Some(id) = default_id.clone() {
+            let (name, proto_label) = match &default_peer {
+                Some((n, pr)) => (n.clone(), pr.to_string()),
+                None if id.starts_with("hw:") => ("华为设备（当前离线）".to_string(), String::new()),
+                None if id.starts_with("mlx:") => ("小米设备（当前离线）".to_string(), String::new()),
+                None => ("默认设备（当前离线）".to_string(), String::new()),
+            };
+            let rm = id.clone();
+            dev_card = dev_card.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(8.))
+                    .bg(rgb(SOFT))
+                    .border_1()
+                    .border_color(rgb(0xe8e8ec))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(24.))
+                            .h(px(24.))
+                            .rounded_full()
+                            .bg(rgb(PRIMARY))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(WHITE))
+                                    .child("★"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_grow(1.)
+                            .min_w_0()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(FG))
+                                    .whitespace_nowrap()
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .when(!proto_label.is_empty(), |c| {
+                                c.child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(MUTED))
+                                        .child(proto_label),
+                                )
+                            }),
+                    )
+                    .child(
+                        chip_button(("def-rm", 1), "取消").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.settings.default_devices.retain(|x| x != &rm);
+                                save_settings(&this.settings);
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            );
+        } else {
+            dev_card = dev_card.child(
+                div()
+                    .w_full()
+                    .h(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(0xe5e5ea))
+                    .text_size(px(11.5))
+                    .text_color(rgb(MUTED))
+                    .child("未设置默认设备"),
+            );
+        }
+        let has_avail = !avail_ids.is_empty();
+        let mut select_row = div()
             .flex()
             .flex_row()
             .items_center()
@@ -2788,21 +2896,25 @@ impl NiuDrop {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .gap(px(6.))
                     .rounded(px(8.))
                     .border_1()
                     .border_color(rgb(0xdedee3))
                     .bg(rgb(WHITE))
                     .text_size(px(12.))
-                    .text_color(rgb(if selected_id.is_some() { 0x3a3a40 } else { 0xa0a0a8 }))
-                    .cursor_pointer()
+                    .text_color(rgb(if has_avail { 0x3a3a40 } else { 0xa0a0a8 }))
+                    .when(has_avail, |d| d.cursor_pointer())
                     .child(
                         div()
                             .flex_grow(1.)
                             .min_w_0()
-                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .truncate()
                             .child(selected_label),
                     )
-                    .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child("▾"))
+                    .when(has_avail, |d| {
+                        d.child(div().flex_none().text_size(px(10.)).text_color(rgb(MUTED)).child("▾"))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if avail_for_select.is_empty() {
                             return;
@@ -2817,52 +2929,22 @@ impl NiuDrop {
                         this.selected_default = Some(next);
                         cx.notify();
                     })),
-            )
-            .child(
-                chip_button(("def-add", 1), "添加").on_click(cx.listener(
+            );
+        if has_avail {
+            select_row = select_row.child(
+                chip_button(("def-add", 1), "设为默认").on_click(cx.listener(
                     move |this, _, _, cx| {
                         if let Some(id) = selected_for_add.clone() {
-                            if !this.settings.default_devices.contains(&id) {
-                                this.settings.default_devices.push(id);
-                                this.selected_default = None;
-                                save_settings(&this.settings);
-                                cx.notify();
-                            }
+                            this.settings.default_devices = vec![id];
+                            this.selected_default = None;
+                            save_settings(&this.settings);
+                            cx.notify();
                         }
                     },
                 )),
             );
-        dev_card = dev_card.child(select_row);
-        if defaults.is_empty() {
-            dev_card = dev_card.child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(rgb(MUTED))
-                    .w_full()
-                    .child("还没设置默认设备。也可以右键点击附近的设备来添加。"),
-            );
-        } else {
-            let mut list = div().flex().flex_row().flex_wrap().gap(px(6.)).w_full();
-            for (i, id) in defaults.iter().enumerate() {
-                let name = self
-                    .peers
-                    .iter()
-                    .find(|p| &p.id == id)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| id.clone());
-                let rm = id.clone();
-                list = list.child(
-                    chip_button(("defc", i), &format!("{name}  ✕")).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.settings.default_devices.retain(|x| x != &rm);
-                            save_settings(&this.settings);
-                            cx.notify();
-                        },
-                    )),
-                );
-            }
-            dev_card = dev_card.child(list);
         }
+        dev_card = dev_card.child(select_row);
         col = col.child(dev_card);
         col
     }
