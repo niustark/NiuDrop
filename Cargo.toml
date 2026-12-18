@@ -71,7 +71,6 @@ gpui = "0.3.0"
 gpui_platform = "0.3.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
 windows-sys = { workspace = true }
 raw-window-handle = "0.6"
 aes-gcm = "0.10"

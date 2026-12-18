@@ -115,9 +115,7 @@ struct Settings {
     xiaomi: bool,
     /// 本机图标：auto | desktop | laptop
     device_icon: String,
-    /// 进度旁显示每秒传输量
-    show_speed: bool,
-    /// 拖动文件时显示悬浮窗
+        /// 拖动文件时显示悬浮窗
     drag_float: bool,
     /// 默认停靠位置：right | left | top | bottom
     dock_edge: String,
@@ -142,8 +140,7 @@ impl Default for Settings {
             huawei: true,
             xiaomi: true,
             device_icon: "auto".into(),
-            show_speed: true,
-            drag_float: true,
+                        drag_float: true,
             dock_edge: "right".into(),
             default_devices: Vec::new(),
             auto_accept: "off".into(),
@@ -343,7 +340,6 @@ struct NiuDrop {
     tx: Sender<(u8, Value)>,
     name_edit: gpui::Entity<Edit>,
     folder_edit: gpui::Entity<Edit>,
-    demo_peer: bool,
     send_speed: f64,
     send_sample: Option<(u64, std::time::Instant)>,
     send_active: bool,
@@ -806,16 +802,12 @@ impl NiuDrop {
                                 }
                                 None => self.send_sample = Some((d, now)),
                             }
-                            if self.settings.show_speed {
-                                format!(
-                                    "发送中 {:.1} / {:.1} MB · {:.1} MB/s",
-                                    d as f64 / 1048576.0,
-                                    t as f64 / 1048576.0,
-                                    self.send_speed / 1048576.0
-                                )
-                            } else {
-                                format!("发送中 {:.1} / {:.1} MB", d as f64 / 1048576.0, t as f64 / 1048576.0)
-                            }
+                            format!(
+                                "发送中 {:.1} / {:.1} MB · {:.1} MB/s",
+                                d as f64 / 1048576.0,
+                                t as f64 / 1048576.0,
+                                self.send_speed / 1048576.0
+                            )
                         }
                         "sent" => {
                             if let Some((peer, files)) = self.pending_send.take() {
@@ -1304,7 +1296,7 @@ impl NiuDrop {
     }
 
     fn home_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let peer_count = self.peers.len() + if self.demo_peer { 1 } else { 0 };
+        let peer_count = self.peers.len();
         let mut col = div()
             .id("home-scroll")
             .flex()
@@ -1705,7 +1697,6 @@ impl NiuDrop {
             let sender = inc.sender.clone();
             let id = inc.id.clone();
             let proto = inc.proto;
-            let show_speed = self.settings.show_speed;
             let (state, count, total, done) = (inc.state, inc.count, inc.total, inc.done);
             let speed = inc.speed;
             let mut card = div()
@@ -1788,7 +1779,7 @@ impl NiuDrop {
                 );
             } else {
                 let pct = if total > 0 { done * 100 / total } else { 0 };
-                let text = if show_speed && speed > 0.0 {
+                let text = if speed > 0.0 {
                     format!(
                         "传输中：{} MB / {} MB ({}%) · {:.1} MB/s",
                         mb(done),
@@ -2668,7 +2659,7 @@ impl NiuDrop {
                                 chip_button(("browsefolder", 2), "更改...")
                                     .hover(|s| s.bg(rgb(0xf0f0f2)))
                                     .active(|s| s.bg(rgb(0xe2e2e6)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, _, _cx| {
                                         #[cfg(windows)]
                                         {
                                             tray::set_dialog_open(true);
@@ -3505,65 +3496,87 @@ fn version_gt(a: &str, b: &str) -> bool {
     false
 }
 
-fn spawn_update_check(tx: Sender<(u8, Value)>, manual: bool) {
-    std::thread::spawn(move || {
-        let mut cmd = std::process::Command::new("curl.exe");
-        cmd.args([
-            "-sL",
-            "--ssl-no-revoke",
-            "-m",
-            "10",
-            "-H",
-            "User-Agent: NiuDrop",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "https://api.github.com/repos/niustark/Niudrop/releases?per_page=10",
-        ]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
+/// 请求 GitHub Release 列表，返回最新可用版本（tag, 是否预览版）
+fn fetch_latest_update() -> Result<Option<(String, bool)>, ()> {
+    let mut cmd = std::process::Command::new("curl.exe");
+    cmd.args([
+        "-sL",
+        "--ssl-no-revoke",
+        "-m",
+        "10",
+        "-H",
+        "User-Agent: NiuDrop",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "https://api.github.com/repos/niustark/Niudrop/releases?per_page=10",
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let o = cmd.output().map_err(|_| ())?;
+    let text = String::from_utf8(o.stdout).map_err(|_| ())?;
+    let v: Value = serde_json::from_str(&text).map_err(|_| ())?;
+    let Value::Array(arr) = v else {
+        return Err(());
+    };
+    let cur = env!("CARGO_PKG_VERSION");
+    for r in arr {
+        if r["draft"].as_bool().unwrap_or(false) {
+            continue;
         }
-        let cur = env!("CARGO_PKG_VERSION");
-        let mut found = false;
-        let mut fetched = false;
-        if let Ok(o) = cmd.output() {
-            if let Ok(text) = String::from_utf8(o.stdout) {
-                if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&text) {
-                    fetched = true;
-                    for r in arr {
-                        if r["draft"].as_bool().unwrap_or(false) {
-                            continue;
-                        }
-                        let tag = r["tag_name"].as_str().unwrap_or("").to_string();
-                        let clean = tag.trim_start_matches(['v', 'V']);
-                        if version_gt(clean, cur) {
-                            let _ = tx.send((
-                                0,
-                                json!({
-                                    "event": "update",
-                                    "tag": tag,
-                                    "url": LANZOU_URL,
-                                    "prerelease": r["prerelease"].as_bool().unwrap_or(clean.contains('-'))
-                                }),
-                            ));
-                            if manual {
-                                let _ = tx.send((0, json!({"event": "update_result", "msg": format!("发现新版本 {tag}")})));
-                            }
-                            found = true;
-                            break;
-                        }
-                    }
-                }
+        let tag = r["tag_name"].as_str().unwrap_or("").to_string();
+        let clean = tag.trim_start_matches(['v', 'V']);
+        if version_gt(clean, cur) {
+            let pre = r["prerelease"]
+                .as_bool()
+                .unwrap_or(clean.contains('-'));
+            return Ok(Some((tag, pre)));
+        }
+    }
+    Ok(None)
+}
+
+fn send_update_event(tx: &Sender<(u8, Value)>, tag: String, pre: bool) {
+    let _ = tx.send((
+        0,
+        json!({
+            "event": "update",
+            "tag": tag,
+            "url": LANZOU_URL,
+            "prerelease": pre
+        }),
+    ));
+}
+
+fn spawn_update_check(tx: Sender<(u8, Value)>, manual: bool) {
+    std::thread::spawn(move || match fetch_latest_update() {
+        Ok(Some((tag, pre))) => {
+            send_update_event(&tx, tag.clone(), pre);
+            if manual {
+                let _ = tx.send((
+                    0,
+                    json!({"event": "update_result", "msg": format!("发现新版本 {tag}")}),
+                ));
             }
         }
-        if manual && !found {
-            let msg = if fetched {
-                format!("当前已是最新版本 v{cur}")
-            } else {
-                "检查更新失败，请检查网络后重试".to_string()
-            };
-            let _ = tx.send((0, json!({"event": "update_result", "msg": msg})));
+        Ok(None) => {
+            if manual {
+                let cur = env!("CARGO_PKG_VERSION");
+                let _ = tx.send((
+                    0,
+                    json!({"event": "update_result", "msg": format!("当前已是最新版本 v{cur}")}),
+                ));
+            }
+        }
+        Err(()) => {
+            if manual {
+                let _ = tx.send((
+                    0,
+                    json!({"event": "update_result", "msg": "检查更新失败，请检查网络后重试"}),
+                ));
+            }
         }
     });
 }
@@ -3600,60 +3613,13 @@ fn main() {
         std::thread::spawn(move || {
             if std::env::var_os("NIUDROP_UPDATE_DEMO").is_some() {
                 std::thread::sleep(Duration::from_millis(700));
-                let _ = tx_upd.send((
-                    0,
-                    json!({
-                        "event": "update",
-                        "tag": "v0.2.0",
-                        "url": "https://github.com/niustark/Niudrop/releases",
-                        "prerelease": true
-                    }),
-                ));
+                send_update_event(&tx_upd, "v0.2.0".into(), true);
                 return;
             }
             // 启动 10 秒后再检测新版本，避免和启动流程抢资源
             std::thread::sleep(Duration::from_secs(10));
-            let mut cmd = std::process::Command::new("curl.exe");
-            cmd.args([
-                "-sL",
-                "--ssl-no-revoke",
-                "-m",
-                "8",
-                "-H",
-                "User-Agent: NiuDrop",
-                "-H",
-                "Accept: application/vnd.github+json",
-                "https://api.github.com/repos/niustark/Niudrop/releases?per_page=10",
-            ]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW，避免启动时闪控制台
-            }
-            let out = cmd.output();
-            let Ok(o) = out else { return };
-            let Ok(text) = String::from_utf8(o.stdout) else { return };
-            let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
-            let cur = env!("CARGO_PKG_VERSION");
-            let Some(arr) = v.as_array() else { return };
-            for r in arr {
-                if r["draft"].as_bool().unwrap_or(false) {
-                    continue;
-                }
-                let tag = r["tag_name"].as_str().unwrap_or("").to_string();
-                let clean = tag.trim_start_matches(['v', 'V']);
-                if version_gt(clean, cur) {
-                    let _ = tx_upd.send((
-                        0,
-                        json!({
-                            "event": "update",
-                            "tag": tag,
-                            "url": LANZOU_URL,
-                            "prerelease": r["prerelease"].as_bool().unwrap_or(clean.contains('-'))
-                        }),
-                    ));
-                    break;
-                }
+            if let Ok(Some((tag, pre))) = fetch_latest_update() {
+                send_update_event(&tx_upd, tag, pre);
             }
         });
     }
@@ -3726,8 +3692,7 @@ fn main() {
                         tx: tx_for_poll,
                         name_edit,
                         folder_edit,
-                        demo_peer: false,
-                        send_speed: 0.0,
+                                                send_speed: 0.0,
                         send_sample: None,
                         send_active: false,
                         send_asking: false,
