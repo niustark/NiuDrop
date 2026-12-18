@@ -1457,6 +1457,7 @@ impl NiuDrop {
                         .bg(rgb(WHITE))
                         .border_1()
                         .border_color(rgb(if is_default { PRIMARY } else { 0xdcdce2 }))
+                        .relative()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1466,6 +1467,29 @@ impl NiuDrop {
                                 .shadow_md()
                         })
                         .child(device_svg(kind, 24., FG))
+                        .when(is_default, |disc| {
+                            disc.child(
+                                div()
+                                    .absolute()
+                                    .top(px(-4.))
+                                    .right(px(-4.))
+                                    .w(px(18.))
+                                    .h(px(18.))
+                                    .rounded_full()
+                                    .bg(rgb(PRIMARY))
+                                    .border_1()
+                                    .border_color(rgb(WHITE))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(WHITE))
+                                            .child("★"),
+                                    ),
+                            )
+                        })
                         .on_mouse_down(gpui::MouseButton::Right, cx.listener({
                             let peer_id = peer_id.clone();
                             let peer_name = peer_name.clone();
