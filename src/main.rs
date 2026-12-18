@@ -27,6 +27,8 @@ const SOFT: u32 = 0xf4f4f6;
 /// 仿 NekoDrop：开关/主按钮用深炭灰，不再用亮绿色
 const CHARCOAL: u32 = 0x3f3f44;
 const PRIMARY: u32 = 0x2c2c33;
+const LANZOU_URL: &str = "https://niustark.lanzoue.com/b00b64pdwd";
+const LANZOU_CODE: &str = "9527";
 
 /// 雷达扫描动画起点（由主窗口轮询定时器按 30fps 驱动重绘）
 static RADAR_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -329,6 +331,8 @@ struct NiuDrop {
     history: Vec<HistItem>,
     incoming: Option<Incoming>,
     notice: String,
+    /// 关于页“检查更新”的结果提示
+    about_update_msg: String,
     hw_status: String,
     mi_status: String,
     hw_child: Option<Child>,
@@ -606,7 +610,8 @@ impl NiuDrop {
                 "update_result" => {
                     let msg = v["msg"].as_str().unwrap_or_default().to_string();
                     if !msg.is_empty() {
-                        self.notice = msg;
+                        self.notice = msg.clone();
+                        self.about_update_msg = msg;
                     }
                 }
                 "update" => {
@@ -1338,10 +1343,17 @@ impl NiuDrop {
         let peers_snapshot = self.peers.clone();
         let host = host_kind(&self.settings.device_icon);
         let cy = 165.0_f32;
+        let update_prompt = if self.update_dismissed {
+            None
+        } else {
+            self.update_info.clone()
+        };
+        let y_off = if update_prompt.is_some() { 48.0 } else { 0.0 };
+        let radar_h = 330.0 + y_off;
         let mut radar = div()
             .relative()
             .w_full()
-            .h(px(330.))
+            .h(px(radar_h))
             .rounded(px(12.))
             .border_1()
             .border_color(rgb(LINE))
@@ -1350,9 +1362,9 @@ impl NiuDrop {
                 div()
                     .absolute()
                     .left(px(0.))
-                    .top(px(0.))
+                    .top(px(y_off))
                     .w_full()
-                    .h_full()
+                    .h(px(330.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1417,7 +1429,7 @@ impl NiuDrop {
             .child(
                 div()
                     .absolute()
-                    .top(px(cy + 38.0))
+                    .top(px(y_off + cy + 38.0))
                     .left(px(0.))
                     .w_full()
                     .flex()
@@ -1465,7 +1477,7 @@ impl NiuDrop {
                         .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 25.0))
-                        .top(px(py_c - 25.0))
+                        .top(px(y_off + py_c - 25.0))
                         .w(px(50.))
                         .h(px(50.))
                         .rounded_full()
@@ -1519,7 +1531,7 @@ impl NiuDrop {
                         .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 56.0))
-                        .top(px(py_c + 28.0))
+                        .top(px(y_off + py_c + 28.0))
                         .w(px(112.))
                         .flex()
                         .justify_center()
@@ -1548,7 +1560,7 @@ impl NiuDrop {
                         .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 56.0))
-                        .top(px(py_c + 45.0))
+                        .top(px(y_off + py_c + 45.0))
                         .w(px(112.))
                         .flex()
                         .justify_center()
@@ -1571,7 +1583,7 @@ impl NiuDrop {
             radar = radar.child(
                 div()
                     .absolute()
-                    .top(px(10.))
+                    .top(px(y_off + 10.))
                     .left(px(0.))
                     .w_full()
                     .flex()
@@ -1583,6 +1595,108 @@ impl NiuDrop {
                             .child("等待手机/平板出现… 打开系统分享即可"),
                     ),
             );
+        }
+        if let Some((tag, _url, pre)) = update_prompt {
+            let tag_label = format!("发现新版本 {}{}", tag, if pre { "（预览版）" } else { "" });
+            radar = radar
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(47.))
+                        .left(px(0.))
+                        .w_full()
+                        .h(px(1.))
+                        .bg(rgb(0xededf0)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(0.))
+                        .left(px(0.))
+                        .w_full()
+                        .h(px(47.))
+                        .px(px(14.))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_grow(1.)
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(FG))
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .child(tag_label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(MUTED))
+                                        .whitespace_nowrap()
+                                        .child(format!(
+                                            "蓝奏云下载 · 提取码 {LANZOU_CODE}"
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("radar-upd-now")
+                                .cursor_pointer()
+                                .flex_none()
+                                .h(px(28.))
+                                .px(px(16.))
+                                .rounded(px(6.))
+                                .bg(rgb(PRIMARY))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(WHITE))
+                                        .child("更新"),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.update_dismissed = true;
+                                    open_url(LANZOU_URL);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("radar-upd-later")
+                                .cursor_pointer()
+                                .flex_none()
+                                .h(px(28.))
+                                .px(px(14.))
+                                .rounded(px(6.))
+                                .bg(rgb(WHITE))
+                                .border_1()
+                                .border_color(rgb(LINE))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .text_color(rgb(FG))
+                                        .child("以后"),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.update_dismissed = true;
+                                    cx.notify();
+                                })),
+                        ),
+                );
         }
         col = col.child(radar);
 
@@ -2949,6 +3063,10 @@ impl NiuDrop {
     }
 
     fn about_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let about_msg = self.about_update_msg.clone();
+        let has_new_update = self.update_info.as_ref().is_some_and(|(tag, _, _)| {
+            version_gt(tag.trim_start_matches(['v', 'V']), env!("CARGO_PKG_VERSION"))
+        });
         div()
             .id("about-scroll")
             .flex()
@@ -3026,7 +3144,7 @@ impl NiuDrop {
                                                 div()
                                                     .text_size(px(11.5))
                                                     .text_color(rgb(MUTED))
-                                                    .child("0.1.0"),
+                                                    .child(env!("CARGO_PKG_VERSION")),
                                             ),
                                     )
                                     .child(
@@ -3046,12 +3164,61 @@ impl NiuDrop {
                                             .child("检查更新")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.notice = "正在检查更新…".into();
+                                                this.about_update_msg = "正在检查更新…".into();
                                                 spawn_update_check(this.tx.clone(), true);
                                                 cx.notify();
                                             })),
                                     ),
                             ),
                     )
+                    .when(!about_msg.is_empty(), |card| {
+                        let mut block = div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(0x2f8f6b))
+                                    .child(about_msg),
+                            );
+                        if has_new_update {
+                            block = block.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .gap(px(5.))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(MUTED))
+                                            .child("蓝奏云："),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("about-lanzou-link")
+                                            .cursor_pointer()
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(0x1a73e8))
+                                            .child(LANZOU_URL)
+                                            .on_click(cx.listener(|_, _, _, _| {
+                                                open_url(LANZOU_URL);
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(MUTED))
+                                            .child(format!("提取码：{LANZOU_CODE}")),
+                                    ),
+                            );
+                        }
+                        card.child(block)
+                    })
                     .child(
                         div()
                             .text_size(px(11.5))
@@ -3240,93 +3407,13 @@ impl Render for NiuDrop {
             Page::General => self.general_page(cx).into_any_element(),
             Page::About => self.about_page(cx).into_any_element(),
         };
-        let update_banner = if self.update_dismissed {
-            None
-        } else {
-            self.update_info.clone()
-        };
-        let mut main_col = div()
+        let main_col = div()
             .flex()
             .flex_col()
             .flex_grow(1.)
             .min_w_0()
             .h_full()
             .child(self.header(cx));
-        if let Some((tag, url, pre)) = update_banner {
-            let url_btn = url.clone();
-            main_col = main_col.child(
-                div()
-                    .w_full()
-                    .bg(rgb(0xf1f1f4))
-                    .px(px(16.))
-                    .py(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_grow(1.)
-                            .min_w_0()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(FG))
-                            .child(format!(
-                                "发现新版本 {}{}",
-                                tag,
-                                if pre { "（预览版）" } else { "" }
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("upd-now")
-                            .cursor_pointer()
-                            .h(px(28.))
-                            .px(px(22.))
-                            .rounded(px(6.))
-                            .bg(rgb(PRIMARY))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(WHITE))
-                                    .child("更新"),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.update_dismissed = true;
-                                open_url(&url_btn);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("upd-later")
-                            .cursor_pointer()
-                            .h(px(28.))
-                            .px(px(18.))
-                            .rounded(px(6.))
-                            .bg(rgb(WHITE))
-                            .border_1()
-                            .border_color(rgb(LINE))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(rgb(FG))
-                                    .child("以后"),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.update_dismissed = true;
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
         div()
             .flex()
             .flex_row()
@@ -3438,9 +3525,11 @@ fn spawn_update_check(tx: Sender<(u8, Value)>, manual: bool) {
         }
         let cur = env!("CARGO_PKG_VERSION");
         let mut found = false;
+        let mut fetched = false;
         if let Ok(o) = cmd.output() {
             if let Ok(text) = String::from_utf8(o.stdout) {
                 if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&text) {
+                    fetched = true;
                     for r in arr {
                         if r["draft"].as_bool().unwrap_or(false) {
                             continue;
@@ -3453,12 +3542,12 @@ fn spawn_update_check(tx: Sender<(u8, Value)>, manual: bool) {
                                 json!({
                                     "event": "update",
                                     "tag": tag,
-                                    "url": r["html_url"].as_str().unwrap_or("https://github.com/niustark/Niudrop/releases"),
+                                    "url": LANZOU_URL,
                                     "prerelease": r["prerelease"].as_bool().unwrap_or(clean.contains('-'))
                                 }),
                             ));
                             if manual {
-                                let _ = tx.send((0, json!({"event": "update_result", "msg": format!("发现新版本 {tag}，点击顶部更新按钮前往下载")})));
+                                let _ = tx.send((0, json!({"event": "update_result", "msg": format!("发现新版本 {tag}")})));
                             }
                             found = true;
                             break;
@@ -3468,7 +3557,12 @@ fn spawn_update_check(tx: Sender<(u8, Value)>, manual: bool) {
             }
         }
         if manual && !found {
-            let _ = tx.send((0, json!({"event": "update_result", "msg": format!("当前已是最新版本 {cur}")})));
+            let msg = if fetched {
+                format!("当前已是最新版本 v{cur}")
+            } else {
+                "检查更新失败，请检查网络后重试".to_string()
+            };
+            let _ = tx.send((0, json!({"event": "update_result", "msg": msg})));
         }
     });
 }
@@ -3516,6 +3610,8 @@ fn main() {
                 ));
                 return;
             }
+            // 启动 10 秒后再检测新版本，避免和启动流程抢资源
+            std::thread::sleep(Duration::from_secs(10));
             let mut cmd = std::process::Command::new("curl.exe");
             cmd.args([
                 "-sL",
@@ -3550,7 +3646,7 @@ fn main() {
                         json!({
                             "event": "update",
                             "tag": tag,
-                            "url": r["html_url"].as_str().unwrap_or("https://github.com/niustark/Niudrop/releases"),
+                            "url": LANZOU_URL,
                             "prerelease": r["prerelease"].as_bool().unwrap_or(clean.contains('-'))
                         }),
                     ));
@@ -3617,6 +3713,7 @@ fn main() {
                         pending_send: None,
                         incoming: None,
                         notice: String::new(),
+                        about_update_msg: String::new(),
                         hw_status: "未启动".into(),
                         mi_status: "未启动".into(),
                         hw_child: None,
@@ -4191,11 +4288,15 @@ impl Render for FloatView {
 
 #[cfg(windows)]
 mod winfloat {
-    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTONEAREST, MonitorFromPoint,
+    };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-        SetWindowPos,
+        GetClassNameW, GetCursorPos, GetForegroundWindow, HWND_TOPMOST, SWP_NOACTIVATE,
+        SWP_SHOWWINDOW, SetWindowPos,
     };
 
     pub fn hwnd_of(window: &gpui::Window) -> Option<isize> {
@@ -4289,34 +4390,60 @@ mod winfloat {
 
     pub fn show(hwnd: isize, edge: &str, w_log: f32, h_log: f32) {
         unsafe {
-            let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd as HWND);
-            let scale = if dpi >= 96 { dpi as f32 / 96.0 } else { 1.0 };
+            // 跟随鼠标所在显示器（支持多屏 / 不同分辨率与缩放），避免固定在主屏尺寸导致副屏显示不全
+            let mut cursor = POINT { x: 0, y: 0 };
+            let _ = GetCursorPos(&mut cursor);
+            let mon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+            let mut dx = 96u32;
+            let mut dy = 96u32;
+            if !mon.is_null() {
+                let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            }
+            let scale = if dx >= 96 { dx as f32 / 96.0 } else { 1.0 };
             let mut work = RECT {
                 left: 0,
                 top: 0,
                 right: 0,
                 bottom: 0,
             };
-            let ok = windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
-                windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA,
-                0,
-                &mut work as *mut _ as *mut core::ffi::c_void,
-                0,
-            );
-            if ok == 0 || work.right <= work.left {
+            let mut ok = 0;
+            if !mon.is_null() {
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(mon, &mut mi) != 0 {
+                    work = mi.rcWork;
+                    ok = 1;
+                }
+            }
+            if ok == 0 {
+                ok = windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
+                    windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA,
+                    0,
+                    &mut work as *mut _ as *mut core::ffi::c_void,
+                    0,
+                );
+            }
+            if ok == 0 || work.right <= work.left || work.bottom <= work.top {
                 return;
             }
-            let w = (w_log * scale).round() as i32;
-            let h = (h_log * scale).round() as i32;
+            let area_w = work.right - work.left;
+            let area_h = work.bottom - work.top;
+            let w = ((w_log * scale).round() as i32).min(area_w);
+            let h = ((h_log * scale).round() as i32).min(area_h);
             let gap = (24.0 * scale).round() as i32;
-            let cx_ = work.left + ((work.right - work.left) - w) / 2;
-            let cy = work.top + ((work.bottom - work.top) - h) / 2;
-            let (x, y) = match edge {
+            let cx_ = work.left + (area_w - w) / 2;
+            let cy = work.top + (area_h - h) / 2;
+            let (mut x, mut y) = match edge {
                 "left" => (work.left + gap, cy),
                 "top" => (cx_, work.top + gap),
                 "bottom" => (work.right - gap - w, work.bottom - gap - h),
                 _ => (work.right - gap - w, cy),
             };
+            // 兜底：无论屏幕多小、停靠边距多大，都保证窗口完整落在当前显示器工作区内
+            let max_x = (work.right - w).max(work.left);
+            let max_y = (work.bottom - h).max(work.top);
+            x = x.clamp(work.left, max_x);
+            y = y.clamp(work.top, max_y);
             // 透明窗口 + GPU 圆角（不再用 SetWindowRgn 1 位裁剪，避免圆角锯齿）
             SetWindowPos(
                 hwnd as HWND,
