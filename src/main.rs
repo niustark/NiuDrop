@@ -3510,6 +3510,7 @@ fn spawn_update_check(tx: Sender<(u8, Value)>, manual: bool) {
         let mut cmd = std::process::Command::new("curl.exe");
         cmd.args([
             "-sL",
+            "--ssl-no-revoke",
             "-m",
             "10",
             "-H",
@@ -3615,6 +3616,7 @@ fn main() {
             let mut cmd = std::process::Command::new("curl.exe");
             cmd.args([
                 "-sL",
+                "--ssl-no-revoke",
                 "-m",
                 "8",
                 "-H",
