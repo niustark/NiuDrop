@@ -606,9 +606,9 @@ impl NiuDrop {
                     }
                 }
                 "update_result" => {
+                    // 检查更新结果只在关于页版本卡里展示，不再弹到页面顶部提示条
                     let msg = v["msg"].as_str().unwrap_or_default().to_string();
                     if !msg.is_empty() {
-                        self.notice = msg.clone();
                         self.about_update_msg = msg;
                     }
                 }

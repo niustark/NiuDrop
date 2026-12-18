@@ -100,7 +100,6 @@ impl NiuDrop {
                                             .cursor_pointer()
                                             .child("检查更新")
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.notice = "正在检查更新…".into();
                                                 this.about_update_msg = "正在检查更新…".into();
                                                 spawn_update_check(this.tx.clone(), true);
                                                 cx.notify();
