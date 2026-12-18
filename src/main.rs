@@ -5,7 +5,7 @@ use input::Edit;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, div, img, px, radians, rgb, size, svg, App,
+    div, img, px, radians, rgb, size, svg, App,
     Bounds, Context, ExternalPaths, FontWeight, Image, ImageFormat, Render, SharedString,
     Transformation, Window, WindowBounds, WindowKind, WindowOptions,
 };
@@ -27,6 +27,9 @@ const SOFT: u32 = 0xf4f4f6;
 /// 仿 NekoDrop：开关/主按钮用深炭灰，不再用亮绿色
 const CHARCOAL: u32 = 0x3f3f44;
 const PRIMARY: u32 = 0x2c2c33;
+
+/// 雷达扫描动画起点（由主窗口轮询定时器按 30fps 驱动重绘）
+static RADAR_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 /// NekoDrop 16×16 设备图标（icons.ts 1:1 复刻），渲染时用 text_color 着色
 const SVG_PHONE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="1.4" width="7.4" height="13.2" rx="1.6"/><path d="M7 12.4h2"/></g></svg>"##;
@@ -506,6 +509,19 @@ impl NiuDrop {
         for peer in targets {
             self.send_files(peer.proto, peer.id.clone(), files.clone(), cx);
         }
+    }
+
+    /// 右键设备：加入 / 移出默认发送设备
+    fn toggle_default_device(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        if let Some(pos) = self.settings.default_devices.iter().position(|x| x == id) {
+            self.settings.default_devices.remove(pos);
+            self.notice = format!("已取消默认发送设备：{name}");
+        } else {
+            self.settings.default_devices.push(id.to_string());
+            self.notice = format!("已设为默认发送设备：{name}");
+        }
+        save_settings(&self.settings);
+        cx.notify();
     }
 
     fn send_files(&mut self, proto: &str, peer_id: String, files: Vec<String>, cx: &mut Context<Self>) {
@@ -1369,26 +1385,22 @@ impl NiuDrop {
                         ),
                     ))
                     .child(
-                        div()
-                            .absolute()
-                            .left(px(0.))
-                            .top(px(0.))
-                            .w(px(240.))
-                            .h(px(240.))
-                            .child(
-                                svg()
-                                    .data(SVG_RADAR_SWEEP.as_bytes())
-                                    .size(px(240.))
-                                    .with_animation(
-                                        "radar-sweep",
-                                        Animation::new(Duration::from_millis(2200)).repeat(),
-                                        |el, t| {
-                                            el.with_transformation(Transformation::rotate(
-                                                radians(t * std::f32::consts::TAU),
-                                            ))
-                                        },
-                                    ),
-                            ),
+                        {
+                            let start = RADAR_START.get_or_init(std::time::Instant::now);
+                            let angle = (start.elapsed().as_secs_f32() / 2.4).fract() * std::f32::consts::TAU;
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(0.))
+                                .w(px(240.))
+                                .h(px(240.))
+                                .child(
+                                    svg()
+                                        .data(SVG_RADAR_SWEEP.as_bytes())
+                                        .size(px(240.))
+                                        .with_transformation(Transformation::rotate(radians(angle))),
+                                )
+                        },
                     ),
             )
             )
@@ -1418,6 +1430,12 @@ impl NiuDrop {
             let py_c = cy + radius * angle.sin();
             let kind = peer_kind(p);
             let proto_label = if p.proto == "huawei" { "华为分享" } else { "小米互传" };
+            let peer_id = p.id.clone();
+            let peer_name = p.name.clone();
+            let peer_id_2 = p.id.clone();
+            let peer_name_2 = p.name.clone();
+            let peer_id_3 = p.id.clone();
+            let peer_name_3 = p.name.clone();
             radar = radar
                 .child(
                     div()
@@ -1440,7 +1458,14 @@ impl NiuDrop {
                                 .border_color(rgb(PRIMARY))
                                 .shadow_md()
                         })
-                        .child(device_svg(kind, 24., FG)),
+                        .child(device_svg(kind, 24., FG))
+                        .on_mouse_down(gpui::MouseButton::Right, cx.listener({
+                            let peer_id = peer_id.clone();
+                            let peer_name = peer_name.clone();
+                            move |this, _, _, cx| {
+                                this.toggle_default_device(&peer_id, &peer_name, cx);
+                            }
+                        })),
                 )
                 .child(
                     div()
@@ -1459,7 +1484,14 @@ impl NiuDrop {
                                 .whitespace_nowrap()
                                 .truncate()
                                 .child(p.name.clone()),
-                        ),
+                        )
+                        .on_mouse_down(gpui::MouseButton::Right, cx.listener({
+                            let peer_id = peer_id_2.clone();
+                            let peer_name = peer_name_2.clone();
+                            move |this, _, _, cx| {
+                                this.toggle_default_device(&peer_id, &peer_name, cx);
+                            }
+                        })),
                 )
                 .child(
                     div()
@@ -1474,7 +1506,14 @@ impl NiuDrop {
                                 .text_size(px(10.))
                                 .text_color(rgb(MUTED))
                                 .child(proto_label),
-                        ),
+                        )
+                        .on_mouse_down(gpui::MouseButton::Right, cx.listener({
+                            let peer_id = peer_id_3.clone();
+                            let peer_name = peer_name_3.clone();
+                            move |this, _, _, cx| {
+                                this.toggle_default_device(&peer_id, &peer_name, cx);
+                            }
+                        })),
                 );
         }
         if peers_snapshot.is_empty() {
@@ -1937,21 +1976,19 @@ impl NiuDrop {
                                 div()
                                     .flex_grow(1.)
                                     .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child("华为分享"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(rgb(MUTED))
-                                            .child("同一局域网；首次在华为分享里设为“所有人可见”"),
-                                    ),
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .whitespace_nowrap()
+                                    .child("华为分享"),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .pr(px(8.))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(0x6b6b73))
+                                    .whitespace_nowrap()
+                                    .child(hw_status),
                             )
                             .child(
                                 div()
@@ -1964,7 +2001,12 @@ impl NiuDrop {
                                     })),
                             ),
                     )
-                    .child(div().text_size(px(11.)).text_color(rgb(0x6b6b73)).child(hw_status)),
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .child("同一局域网；首次在华为分享里设为“所有人可见”"),
+                    ),
             )
             // 小米澎湃OS互联
             .child(
@@ -1988,21 +2030,19 @@ impl NiuDrop {
                                 div()
                                     .flex_grow(1.)
                                     .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child("小米澎湃 OS 互联"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(rgb(MUTED))
-                                            .child("文件管理 → 发送 → 我的笔记本"),
-                                    ),
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .whitespace_nowrap()
+                                    .child("小米澎湃 OS 互联"),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .pr(px(8.))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(0x6b6b73))
+                                    .whitespace_nowrap()
+                                    .child(mi_status),
                             )
                             .child(
                                 div()
@@ -2015,7 +2055,12 @@ impl NiuDrop {
                                     })),
                             ),
                     )
-                    .child(div().text_size(px(11.)).text_color(rgb(0x6b6b73)).child(mi_status))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .child("文件管理 → 发送 → 我的笔记本"),
+                    )
                     .child(
                         div()
                             .text_size(px(12.))
@@ -2030,7 +2075,7 @@ impl NiuDrop {
                     )
                     .child(
                         if mi_signed {
-                            chip_button(("mi-logout", 1), "退出登录").on_click(cx.listener(
+                            chip_button(("mi-logout", 1), "退出登录").self_start().on_click(cx.listener(
                                 |this, _, _, cx| {
                                     xiaomi_login::cancel_login();
                                     this.stop_xiaomi();
@@ -3563,11 +3608,18 @@ fn main() {
                             dir: 1,
                         });
                     }
-                    // 轮询子进程事件
+                    // 轮询子进程事件；首页按约 30fps 刷新以驱动雷达扫描动画
                     cx.spawn(async move |weak, cx| loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(200))
-                            .await;
+                        let delay = weak
+                            .update(cx, |this, _| {
+                                if this.page == Page::Home {
+                                    Duration::from_millis(33)
+                                } else {
+                                    Duration::from_millis(200)
+                                }
+                            })
+                            .unwrap_or(Duration::from_millis(200));
+                        cx.background_executor().timer(delay).await;
                         if weak
                             .update(cx, |this, cx| {
                                 this.pump(cx);
@@ -3602,9 +3654,11 @@ fn main() {
                 let main_entity = entity.clone();
                 // 首帧先放在主窗口内部、主窗口后面完成初始化绘制（用户看不到），随后移到屏幕外隐藏
                 let (mx, my) = winfloat::initial_main_pos();
+                // 首帧就使用最终尺寸 470x104，避免之后 SetWindowPos 改尺寸时 GPUI 仍按初始小尺寸布局，
+                // 导致卡片底部留出一条白边、看起来像两层边框
                 let fb = Bounds::new(
-                    gpui::point(px(mx + 9.0), px(my + 9.0)),
-                    size(px(FLOAT_W - 20.0), px(FLOAT_H - 16.0)),
+                    gpui::point(px(mx), px(my)),
+                    size(px(FLOAT_W), px(FLOAT_H)),
                 );
                 cx.open_window(
                     WindowOptions {
@@ -4182,7 +4236,7 @@ mod winfloat {
                 _ => (work.right - gap - w, cy),
             };
             // 将窗口本身裁成圆角，四个角彻底透明，不会露出矩形窗口边
-            let radius = (26.0 * scale).round() as i32;
+            let radius = ((26.0 * scale).round() as i32).max(2) + 1;
             let rgn = windows_sys::Win32::Graphics::Gdi::CreateRoundRectRgn(
                 0,
                 0,
