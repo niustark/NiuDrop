@@ -351,6 +351,7 @@ struct NiuDrop {
     mi_logging_in: bool,
     mi_qr: Option<std::sync::Arc<Image>>,
     mi_error: String,
+    saved_at: Option<std::time::Instant>,
     /// 新版本提示（tag、发布页链接、是否预览版）
     update_info: Option<(String, String, bool)>,
     update_dismissed: bool,
@@ -2425,6 +2426,10 @@ impl NiuDrop {
             .unwrap_or_else(|| "暂无可添加的设备".to_string());
         let selected_for_add = selected_id.clone();
 
+        let show_saved = self
+            .saved_at
+            .map(|t| t.elapsed() < Duration::from_secs(3))
+            .unwrap_or(false);
         let mut col = div()
             .id("general-scroll")
             .flex()
@@ -2459,17 +2464,24 @@ impl NiuDrop {
                             .text_color(rgb(0x3a3a40))
                             .child("本机名称（显示在对方列表里）"),
                     )
-                    .child(div().w_full().h(px(34.)).child(self.name_edit.clone()))
                     .child(
                         div()
                             .flex()
                             .flex_row()
-                            .gap(px(8.))
                             .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .min_w_0()
+                                    .h(px(34.))
+                                    .child(self.name_edit.clone()),
+                            )
                             .child(
                                 div()
                                     .id("save-settings")
-                                    .h(px(30.))
+                                    .flex_none()
+                                    .h(px(34.))
                                     .px(px(14.))
                                     .flex()
                                     .items_center()
@@ -2496,10 +2508,20 @@ impl NiuDrop {
                                         this.hw_child = None;
                                         this.mi_child = None;
                                         this.apply_transfer_switches(cx);
+                                        this.saved_at = Some(std::time::Instant::now());
                                         this.notice = "设置已保存".into();
                                         cx.notify();
                                     })),
-                            ),
+                            )
+                            .when(show_saved, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(0x2f8f6b))
+                                        .child("已保存"),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -3570,6 +3592,7 @@ fn main() {
                         mi_logging_in: false,
                         mi_qr: None,
                         mi_error: String::new(),
+                        saved_at: None,
                         update_info: None,
                         update_dismissed: false,
                         activation_sub: None,
