@@ -279,6 +279,11 @@ struct NiuDrop {
     demo_peer: bool,
     send_speed: f64,
     send_sample: Option<(u64, std::time::Instant)>,
+    send_active: bool,
+    send_asking: bool,
+    send_done: u64,
+    send_total: u64,
+    send_peer: String,
     selected_default: Option<String>,
     docked: bool,
     rail_open: bool,
@@ -465,7 +470,14 @@ impl NiuDrop {
             .find(|p| p.id == peer_id)
             .map(|p| p.name.clone())
             .unwrap_or_else(|| peer_id.clone());
-        self.pending_send = Some((peer_name, files.clone()));
+        self.pending_send = Some((peer_name.clone(), files.clone()));
+        self.send_active = true;
+        self.send_asking = true;
+        self.send_done = 0;
+        self.send_total = 0;
+        self.send_peer = peer_name;
+        self.send_speed = 0.0;
+        self.send_sample = None;
         self.cmd_to(
             proto,
             json!({"do":"send","id":id,"peer":peer_id,"files":files}),
@@ -645,15 +657,33 @@ impl NiuDrop {
                 "busy" => {}
                 "send" => {
                     let state = v["state"].as_str().unwrap_or("");
-                    if state != "sending" {
+                    if state != "sending" && state != "asking" {
                         self.send_sample = None;
                         self.send_speed = 0.0;
+                    }
+                    match state {
+                        "asking" => {
+                            self.send_active = true;
+                            self.send_asking = true;
+                            self.send_done = 0;
+                            self.send_total = 0;
+                        }
+                        "sending" => {
+                            self.send_active = true;
+                            self.send_asking = false;
+                        }
+                        _ => {
+                            self.send_active = false;
+                            self.send_asking = false;
+                        }
                     }
                     self.notice = match state {
                         "asking" => "等待对方确认…".into(),
                         "sending" => {
                             let d = v["done"].as_u64().unwrap_or(0);
                             let t = v["total"].as_u64().unwrap_or(0);
+                            self.send_done = d;
+                            self.send_total = t;
                             let now = std::time::Instant::now();
                             match self.send_sample {
                                 Some((pd, pt)) => {
@@ -3124,6 +3154,11 @@ fn main() {
                         demo_peer: false,
                         send_speed: 0.0,
                         send_sample: None,
+                        send_active: false,
+                        send_asking: false,
+                        send_done: 0,
+                        send_total: 0,
+                        send_peer: String::new(),
                         selected_default: None,
                         docked: false,
                         rail_open: true,
@@ -3254,16 +3289,25 @@ impl FloatView {
         if self.hwnd == 0 {
             return;
         }
-        let (enabled, edge) = {
+        let (enabled, edge, transfer) = {
             let a = self.app.read(cx);
-            (a.settings.drag_float, a.settings.dock_edge.clone())
+            (a.settings.drag_float, a.settings.dock_edge.clone(), a.send_active)
         };
-        if !enabled {
+        if !enabled && !transfer {
             if self.shown {
                 winfloat::hide(self.hwnd);
                 self.shown = false;
             }
             self.hold_since = None;
+            return;
+        }
+        if transfer {
+            self.hold_since = None;
+            if !self.shown {
+                winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
+                self.shown = true;
+            }
+            cx.notify();
             return;
         }
         if winfloat::is_dragging() || std::env::var_os("NIUDROP_FLOAT_DEMO").is_some() {
@@ -3292,16 +3336,25 @@ impl Render for FloatView {
                 winfloat::hide(raw);
             }
         }
-        let (n, has_defaults) = {
+        let (n, has_defaults, transfer, asking, peer, done, total, speed) = {
             let a = self.app.read(cx);
-            (a.peers.len(), !a.settings.default_devices.is_empty())
+            (
+                a.peers.len(),
+                !a.settings.default_devices.is_empty(),
+                a.send_active,
+                a.send_asking,
+                a.send_peer.clone(),
+                a.send_done,
+                a.send_total,
+                a.send_speed,
+            )
         };
         let title = if has_defaults && n > 0 {
             format!("拖到这里，直接发给默认设备（{} 台）", n)
         } else {
             "拖到这里，发送到附近设备".to_string()
         };
-        div()
+        let mut card = div()
             .id("niudrop-float")
             .flex()
             .flex_row()
@@ -3323,63 +3376,170 @@ impl Render for FloatView {
                     .collect();
                 let app = this.app.clone();
                 app.update(cx, |app, cx| app.send_dropped_files(files, cx));
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(56.))
-                    .h(px(56.))
-                    .rounded_full()
-                    .bg(rgb(0xf1f1f5))
-                    .child(
-                        div()
-                            .text_size(px(30.))
-                            .text_color(rgb(0x5a5a66))
-                            .child("◎"),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_grow(1.)
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(rgb(MUTED))
-                            .child("松手即可通过 Wi-Fi 直传到电脑"),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(11.))
-                    .py(px(6.))
-                    .rounded_full()
-                    .bg(rgb(SOFT))
-                    .border_1()
-                    .border_color(rgb(0xe2e2e7))
-                    .child(div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(CHARCOAL)))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(0x3a3a40))
-                            .child(format!("{n} 台在线")),
-                    ),
-            )
+            }));
+        if transfer {
+            let frac = if total > 0 {
+                (done as f32 / total as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let fill_w = (frac * 350.0).max(0.0);
+            let send_title = if asking {
+                if peer.trim().is_empty() {
+                    "等待对方确认…".to_string()
+                } else {
+                    format!("正在发送到 {}", peer)
+                }
+            } else if peer.trim().is_empty() {
+                "正在发送…".to_string()
+            } else {
+                format!("正在发送到 {}", peer)
+            };
+            let meta = if asking {
+                "等待对方在手机上确认…".to_string()
+            } else if total == 0 {
+                "准备中…".to_string()
+            } else {
+                let pct = frac * 100.0;
+                let eta = if speed > 1024.0 && total > done {
+                    let secs = (total - done) as f64 / speed;
+                    if secs < 60.0 {
+                        format!("{:.0} 秒", secs.max(1.0))
+                    } else if secs < 3600.0 {
+                        format!("{} 分 {:02} 秒", (secs / 60.0) as u64, (secs % 60.0) as u64)
+                    } else {
+                        format!(
+                            "{} 时 {:02} 分",
+                            (secs / 3600.0) as u64,
+                            ((secs % 3600.0) / 60.0) as u64
+                        )
+                    }
+                } else {
+                    "--".to_string()
+                };
+                format!(
+                    "{:.0}% · {:.1}/{:.1} MB · {:.1} MB/s · 剩余 {}",
+                    pct,
+                    done as f64 / 1048576.0,
+                    total as f64 / 1048576.0,
+                    speed / 1048576.0,
+                    eta
+                )
+            };
+            card = card
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(56.))
+                        .h(px(56.))
+                        .rounded_full()
+                        .bg(rgb(0xf1f1f5))
+                        .child(
+                            div()
+                                .text_size(px(26.))
+                                .text_color(rgb(0x5a5a66))
+                                .child("↑"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .gap(px(7.))
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .overflow_hidden()
+                                .truncate()
+                                .child(send_title),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(rgb(0xe8e8ee))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(px(fill_w))
+                                        .rounded_full()
+                                        .bg(rgb(PRIMARY)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(rgb(MUTED))
+                                .overflow_hidden()
+                                .truncate()
+                                .child(meta),
+                        ),
+                );
+            return card;
+        }
+        card.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(56.))
+                .h(px(56.))
+                .rounded_full()
+                .bg(rgb(0xf1f1f5))
+                .child(
+                    div()
+                        .text_size(px(30.))
+                        .text_color(rgb(0x5a5a66))
+                        .child("◎"),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_grow(1.)
+                .min_w_0()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(19.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(rgb(MUTED))
+                        .child("松手即可通过 Wi-Fi 直传到电脑"),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(11.))
+                .py(px(6.))
+                .rounded_full()
+                .bg(rgb(SOFT))
+                .border_1()
+                .border_color(rgb(0xe2e2e7))
+                .child(div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(CHARCOAL)))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(0x3a3a40))
+                        .child(format!("{n} 台在线")),
+                ),
+        )
     }
 }
 
@@ -3532,7 +3692,7 @@ mod tray {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Shell::{
         NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
-        Shell_NotifyIconW,
+        NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED};
@@ -3676,7 +3836,7 @@ mod tray {
                             mii.dwItemData = b.as_ptr() as usize;
                             InsertMenuItemW(menu, 0, 1, &mii);
                             SetForegroundWindow(hwnd);
-                            // 菜单紧贴任务栏上方，右对齐托盘图标
+                            // 菜单出现在托盘图标右上方，左下角对齐图标右上角
                             let mut wa: windows_sys::Win32::Foundation::RECT =
                                 std::mem::zeroed();
                             let ok = SystemParametersInfoW(
@@ -3685,13 +3845,27 @@ mod tray {
                                 &mut wa as *mut _ as *mut core::ffi::c_void,
                                 0,
                             );
-                            let (mx, my) = if ok != 0 { (pt.x, wa.bottom) } else { (pt.x, pt.y) };
+                            let mut nii: NOTIFYICONIDENTIFIER = std::mem::zeroed();
+                            nii.cbSize = std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32;
+                            nii.hWnd = hwnd;
+                            nii.uID = 1;
+                            let mut icon_rc: windows_sys::Win32::Foundation::RECT =
+                                std::mem::zeroed();
+                            let got_rc = Shell_NotifyIconGetRect(&nii, &mut icon_rc) >= 0;
+                            let anchor_x = if got_rc { icon_rc.right } else { pt.x };
+                            let (mx, my) = if got_rc {
+                                (anchor_x, icon_rc.top)
+                            } else if ok != 0 {
+                                (anchor_x, wa.bottom)
+                            } else {
+                                (anchor_x, pt.y)
+                            };
                             let cmd = TrackPopupMenu(
                                 menu,
                                 TPM_RETURNCMD
                                     | TPM_NONOTIFY
                                     | TPM_RIGHTBUTTON
-                                    | TPM_RIGHTALIGN
+                                    | TPM_LEFTALIGN
                                     | TPM_BOTTOMALIGN,
                                 mx,
                                 my,
@@ -3709,7 +3883,7 @@ mod tray {
                 }
                 WM_MEASUREITEM => {
                     let mis = &mut *(lparam as *mut MEASUREITEMSTRUCT);
-                    mis.itemHeight = 54;
+                    mis.itemHeight = 50;
                     mis.itemWidth = 150;
                     1
                 }
@@ -3723,11 +3897,11 @@ mod tray {
                     let hdc = dis.hDC;
                     let mut rc = dis.rcItem;
                     let hot = (dis.itemState & ODS_SELECTED) != 0;
-                    let bg = CreateSolidBrush(if hot { 0x00584B4B } else { 0x00332C2C });
+                    let bg = CreateSolidBrush(if hot { 0x00E2E2E2 } else { 0x00F2F2F2 });
                     FillRect(hdc, &rc, bg);
                     DeleteObject(bg);
                     SetBkMode(hdc, TRANSPARENT as i32);
-                    SetTextColor(hdc, 0x00FFFFFF);
+                    SetTextColor(hdc, 0x00332C2C);
                     let face = wide("Microsoft YaHei UI");
                     let hf = CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
                     let old = if hf.is_null() {
