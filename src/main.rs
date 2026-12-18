@@ -31,6 +31,7 @@ const PRIMARY: u32 = 0x2c2c33;
 /// 雷达扫描动画起点（由主窗口轮询定时器按 30fps 驱动重绘）
 static RADAR_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
+
 /// NekoDrop 16×16 设备图标（icons.ts 1:1 复刻），渲染时用 text_color 着色
 const SVG_PHONE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="1.4" width="7.4" height="13.2" rx="1.6"/><path d="M7 12.4h2"/></g></svg>"##;
 const SVG_TABLET: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.4" y="3" width="13.2" height="10" rx="1.6"/><path d="M6.8 11.3h2.4"/></g></svg>"##;
@@ -45,7 +46,7 @@ const SVG_TRANSFER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const SVG_INFO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v4.1"/></g><circle cx="8" cy="4.9" r=".9" fill="#000"/></svg>"##;
 const SVG_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></g></svg>"##;
 const SVG_NIU_LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="#000" fill-rule="evenodd" d="M54 41L54 42L53 42L53 43L52 43L52 44L51 44L51 45L50 45L50 46L49 46L49 47L48 47L48 48L47 48L47 50L46 50L46 52L45 52L45 54L44 54L44 56L43 56L43 60L42 60L42 71L43 71L43 75L44 75L44 78L45 78L45 80L46 80L46 83L47 83L47 84L48 84L48 86L49 86L49 87L50 87L50 89L51 89L51 91L40 91L40 92L35 92L35 93L32 93L32 94L30 94L30 95L29 95L29 97L30 97L30 99L31 99L31 100L32 100L32 102L33 102L33 103L34 103L34 105L35 105L35 106L36 106L36 107L37 107L37 108L38 108L38 109L40 109L40 110L41 110L41 111L43 111L43 112L45 112L45 113L47 113L47 114L49 114L49 115L53 115L53 116L70 116L70 117L71 117L71 121L72 121L72 124L73 124L73 128L74 128L74 131L75 131L75 133L76 133L76 136L77 136L77 139L78 139L78 141L79 141L79 144L80 144L80 145L81 145L81 148L82 148L82 150L83 150L83 152L84 152L84 154L85 154L85 156L86 156L86 158L87 158L87 160L88 160L88 161L89 161L89 163L90 163L90 165L91 165L91 167L92 167L92 168L93 168L93 169L94 169L94 171L95 171L95 173L96 173L96 174L97 174L97 175L96 175L96 176L95 176L95 178L94 178L94 179L93 179L93 180L92 180L92 181L91 181L91 182L90 182L90 183L89 183L89 184L88 184L88 185L87 185L87 186L86 186L86 187L85 187L85 189L84 189L84 196L85 196L85 200L86 200L86 203L87 203L87 206L88 206L88 208L89 208L89 210L90 210L90 211L91 211L91 213L92 213L92 214L93 214L93 215L94 215L94 216L95 216L95 218L97 218L97 219L98 219L98 220L99 220L99 221L101 221L101 222L102 222L102 223L157 223L157 222L159 222L159 221L160 221L160 220L162 220L162 219L163 219L163 218L164 218L164 217L165 217L165 216L166 216L166 215L167 215L167 213L168 213L168 212L169 212L169 210L170 210L170 209L171 209L171 207L172 207L172 204L173 204L173 201L174 201L174 197L175 197L175 191L176 191L176 189L175 189L175 188L174 188L174 187L173 187L173 186L172 186L172 185L171 185L171 184L170 184L170 183L169 183L169 182L168 182L168 180L166 180L166 179L165 179L165 177L164 177L164 176L163 176L163 175L162 175L162 174L163 174L163 172L164 172L164 171L165 171L165 169L166 169L166 168L167 168L167 166L168 166L168 164L169 164L169 163L170 163L170 161L171 161L171 159L172 159L172 157L173 157L173 156L174 156L174 154L175 154L175 152L176 152L176 150L177 150L177 148L178 148L178 145L179 145L179 143L180 143L180 141L181 141L181 138L182 138L182 135L183 135L183 133L184 133L184 130L185 130L185 127L186 127L186 123L187 123L187 120L188 120L188 116L203 116L203 115L207 115L207 114L209 114L209 113L211 113L211 112L213 112L213 111L215 111L215 110L216 110L216 109L217 109L217 108L219 108L219 107L220 107L220 106L221 106L221 104L222 104L222 103L223 103L223 102L224 102L224 100L225 100L225 98L226 98L226 96L227 96L227 95L226 95L226 94L223 94L223 93L220 93L220 92L216 92L216 91L204 91L204 89L205 89L205 88L206 88L206 87L207 87L207 85L208 85L208 83L209 83L209 81L210 81L210 79L211 79L211 77L212 77L212 72L213 72L213 60L212 60L212 55L211 55L211 53L210 53L210 51L209 51L209 49L208 49L208 48L207 48L207 46L206 46L206 45L205 45L205 44L204 44L204 43L203 43L203 42L202 42L202 41L199 41L199 42L197 42L197 43L196 43L196 44L194 44L194 45L192 45L192 52L191 52L191 57L190 57L190 60L189 60L189 62L188 62L188 63L187 63L187 65L186 65L186 66L185 66L185 67L184 67L184 68L183 68L183 69L182 69L182 70L181 70L181 71L180 71L180 72L178 72L178 73L177 73L177 74L175 74L175 75L174 75L174 76L172 76L172 77L170 77L170 78L169 78L169 79L167 79L167 80L165 80L165 81L163 81L163 82L92 82L92 81L90 81L90 80L88 80L88 79L86 79L86 78L85 78L85 77L83 77L83 76L81 76L81 75L80 75L80 74L78 74L78 73L77 73L77 72L76 72L76 71L74 71L74 70L73 70L73 69L72 69L72 68L71 68L71 67L70 67L70 66L69 66L69 65L68 65L68 63L67 63L67 61L66 61L66 59L65 59L65 56L64 56L64 46L63 46L63 45L62 45L62 44L60 44L60 43L58 43L58 42L57 42L57 41ZM54 60L55 60L55 64L56 64L56 66L57 66L57 68L58 68L58 69L59 69L59 71L60 71L60 72L61 72L61 73L62 73L62 74L63 74L63 75L64 75L64 76L65 76L65 77L66 77L66 78L67 78L67 79L69 79L69 80L70 80L70 81L72 81L72 82L73 82L73 83L75 83L75 84L76 84L76 85L78 85L78 87L77 87L77 89L76 89L76 91L75 91L75 93L74 93L74 94L73 94L73 93L71 93L71 92L69 92L69 91L68 91L68 90L66 90L66 89L65 89L65 88L64 88L64 87L63 87L63 86L62 86L62 85L61 85L61 84L60 84L60 83L59 83L59 82L58 82L58 80L57 80L57 79L56 79L56 77L55 77L55 75L54 75L54 71L53 71L53 61L54 61ZM201 60L202 60L202 63L203 63L203 69L202 69L202 73L201 73L201 76L200 76L200 78L199 78L199 79L198 79L198 81L197 81L197 82L196 82L196 83L195 83L195 84L194 84L194 85L193 85L193 86L192 86L192 87L191 87L191 88L190 88L190 89L189 89L189 90L187 90L187 91L186 91L186 92L184 92L184 93L182 93L182 94L181 94L181 93L180 93L180 91L179 91L179 89L178 89L178 87L177 87L177 85L179 85L179 84L181 84L181 83L182 83L182 82L184 82L184 81L185 81L185 80L187 80L187 79L188 79L188 78L189 78L189 77L190 77L190 76L191 76L191 75L193 75L193 74L194 74L194 72L195 72L195 71L196 71L196 70L197 70L197 68L198 68L198 67L199 67L199 64L200 64L200 61L201 61ZM92 117L104 117L104 118L107 118L107 119L109 119L109 120L110 120L110 121L111 121L111 122L112 122L112 123L113 123L113 124L114 124L114 126L115 126L115 127L116 127L116 129L117 129L117 131L97 131L97 130L95 130L95 129L94 129L94 127L93 127L93 124L92 124L92 119L91 119L91 118L92 118ZM156 117L168 117L168 118L169 118L169 121L168 121L168 126L167 126L167 128L166 128L166 129L165 129L165 130L164 130L164 131L145 131L145 132L144 132L144 131L143 131L143 129L144 129L144 128L145 128L145 126L146 126L146 125L147 125L147 123L148 123L148 122L149 122L149 121L150 121L150 120L151 120L151 119L153 119L153 118L156 118ZM106 185L153 185L153 186L154 186L154 187L155 187L155 188L156 188L156 189L157 189L157 190L158 190L158 192L159 192L159 193L160 193L160 198L159 198L159 201L158 201L158 202L157 202L157 204L156 204L156 205L155 205L155 206L154 206L154 207L153 207L153 208L152 208L152 209L107 209L107 208L106 208L106 207L105 207L105 206L104 206L104 205L103 205L103 204L102 204L102 202L101 202L101 201L100 201L100 198L99 198L99 193L100 193L100 192L101 192L101 191L102 191L102 190L103 190L103 189L104 189L104 188L105 188L105 186L106 186ZM111 189L111 192L110 192L110 198L111 198L111 200L112 200L112 201L114 201L114 202L116 202L116 203L121 203L121 204L123 204L123 198L122 198L122 196L121 196L121 194L120 194L120 193L119 193L119 192L118 192L118 191L117 191L117 190L115 190L115 189ZM145 189L145 190L143 190L143 191L141 191L141 192L140 192L140 193L139 193L139 195L138 195L138 196L137 196L137 199L136 199L136 204L139 204L139 203L143 203L143 202L145 202L145 201L147 201L147 200L148 200L148 198L149 198L149 192L148 192L148 189Z"/></svg>"##;
-const SVG_RADAR_SWEEP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240"><path d="M120 120 L144.5 4.6 A118 118 0 0 1 157.4 8.1 Z" fill="#2c2c33" fill-opacity="0.020"/><path d="M120 120 L157.4 8.1 A118 118 0 0 1 169.9 13.1 Z" fill="#2c2c33" fill-opacity="0.028"/><path d="M120 120 L169.9 13.1 A118 118 0 0 1 181.7 19.4 Z" fill="#2c2c33" fill-opacity="0.036"/><path d="M120 120 L181.7 19.4 A118 118 0 0 1 192.6 27.0 Z" fill="#2c2c33" fill-opacity="0.044"/><path d="M120 120 L192.6 27.0 A118 118 0 0 1 202.7 35.8 Z" fill="#2c2c33" fill-opacity="0.052"/><path d="M120 120 L202.7 35.8 A118 118 0 0 1 211.7 45.7 Z" fill="#2c2c33" fill-opacity="0.060"/><path d="M120 120 L211.7 45.7 A118 118 0 0 1 219.5 56.6 Z" fill="#2c2c33" fill-opacity="0.067"/><path d="M120 120 L219.5 56.6 A118 118 0 0 1 226.1 68.3 Z" fill="#2c2c33" fill-opacity="0.075"/><path d="M120 120 L226.1 68.3 A118 118 0 0 1 231.2 80.6 Z" fill="#2c2c33" fill-opacity="0.083"/><path d="M120 120 L231.2 80.6 A118 118 0 0 1 235.0 93.5 Z" fill="#2c2c33" fill-opacity="0.091"/><path d="M120 120 L235.0 93.5 A118 118 0 0 1 237.2 106.6 Z" fill="#2c2c33" fill-opacity="0.099"/><path d="M120 120 L237.2 106.6 A118 118 0 0 1 238.0 120.0 Z" fill="#2c2c33" fill-opacity="0.107"/><path d="M120 120 L238 120" stroke="#2c2c33" stroke-opacity="0.32" stroke-width="1.4"/></svg>"##;
+const SVG_RADAR_SWEEP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240"><path d="M120 120 L144.5 4.6 A118 118 0 0 1 157.4 8.1 Z" fill="#2c2c33" fill-opacity="0.045"/><path d="M120 120 L157.4 8.1 A118 118 0 0 1 169.9 13.1 Z" fill="#2c2c33" fill-opacity="0.060"/><path d="M120 120 L169.9 13.1 A118 118 0 0 1 181.7 19.4 Z" fill="#2c2c33" fill-opacity="0.075"/><path d="M120 120 L181.7 19.4 A118 118 0 0 1 192.6 27.0 Z" fill="#2c2c33" fill-opacity="0.090"/><path d="M120 120 L192.6 27.0 A118 118 0 0 1 202.7 35.8 Z" fill="#2c2c33" fill-opacity="0.105"/><path d="M120 120 L202.7 35.8 A118 118 0 0 1 211.7 45.7 Z" fill="#2c2c33" fill-opacity="0.120"/><path d="M120 120 L211.7 45.7 A118 118 0 0 1 219.5 56.6 Z" fill="#2c2c33" fill-opacity="0.135"/><path d="M120 120 L219.5 56.6 A118 118 0 0 1 226.1 68.3 Z" fill="#2c2c33" fill-opacity="0.150"/><path d="M120 120 L226.1 68.3 A118 118 0 0 1 231.2 80.6 Z" fill="#2c2c33" fill-opacity="0.165"/><path d="M120 120 L231.2 80.6 A118 118 0 0 1 235.0 93.5 Z" fill="#2c2c33" fill-opacity="0.180"/><path d="M120 120 L235.0 93.5 A118 118 0 0 1 237.2 106.6 Z" fill="#2c2c33" fill-opacity="0.200"/><path d="M120 120 L237.2 106.6 A118 118 0 0 1 238.0 120.0 Z" fill="#2c2c33" fill-opacity="0.220"/><path d="M120 120 L238 120" stroke="#2c2c33" stroke-opacity="0.55" stroke-width="1.6"/></svg>"##;
 const SVG_RECEIVED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M8 1.5v10m-4-4 4 4 4-4M3 14h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const SVG_SENT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M8 12V2m-4 4 4-4 4 4M3 14h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const SVG_COPY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.4"/><path d="M10.8 5.2V3.6c0-.8-.6-1.4-1.4-1.4H3.6c-.8 0-1.4.6-1.4 1.4v5.8c0 .8.6 1.4 1.4 1.4h1.6"/></g></svg>"##;
@@ -1388,7 +1389,8 @@ impl NiuDrop {
                     .child(
                         {
                             let start = RADAR_START.get_or_init(std::time::Instant::now);
-                            let angle = (start.elapsed().as_secs_f32() / 2.4).fract() * std::f32::consts::TAU;
+                            let angle = (start.elapsed().as_secs_f32() / 3.0).fract()
+                                * std::f32::consts::TAU;
                             div()
                                 .absolute()
                                 .left(px(0.))
@@ -1399,6 +1401,8 @@ impl NiuDrop {
                                     svg()
                                         .data(SVG_RADAR_SWEEP.as_bytes())
                                         .size(px(240.))
+                                        // SVG 必须有 text_color 才会被绘制，否则整张雷达扫描图不可见
+                                        .text_color(rgb(0x2c2c33))
                                         .with_transformation(Transformation::rotate(radians(angle))),
                                 )
                         },
@@ -1437,10 +1441,12 @@ impl NiuDrop {
             let peer_name_2 = p.name.clone();
             let peer_id_3 = p.id.clone();
             let peer_name_3 = p.name.clone();
+            let is_default = self.settings.default_devices.iter().any(|x| x == &p.id);
             radar = radar
                 .child(
                     div()
                         .id(("peer-disc", i))
+                        .occlude()
                         .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 25.0))
@@ -1450,7 +1456,7 @@ impl NiuDrop {
                         .rounded_full()
                         .bg(rgb(WHITE))
                         .border_1()
-                        .border_color(rgb(0xdcdce2))
+                        .border_color(rgb(if is_default { PRIMARY } else { 0xdcdce2 }))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1470,6 +1476,9 @@ impl NiuDrop {
                 )
                 .child(
                     div()
+                        .id(("peer-name", i))
+                        .occlude()
+                        .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 58.0))
                         .top(px(py_c + 28.0))
@@ -1496,6 +1505,9 @@ impl NiuDrop {
                 )
                 .child(
                     div()
+                        .id(("peer-proto", i))
+                        .occlude()
+                        .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 58.0))
                         .top(px(py_c + 45.0))
@@ -1931,8 +1943,7 @@ impl NiuDrop {
         let auto_accept = self.settings.auto_accept.clone();
         let copy_received_text = self.settings.copy_received_text;
         let keep_file_time = self.settings.keep_file_time;
-        let always_allow = self.settings.always_allow.clone();
-        let mut col = div()
+                let mut col = div()
             .id("transfer-scroll")
             .flex()
             .flex_col()
@@ -2235,82 +2246,6 @@ impl NiuDrop {
                 ),
         );
 
-        // 始终允许的设备
-        let mut allow_card = div()
-            .w_full()
-            .min_w_0()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(WHITE))
-            .px(px(14.))
-            .py(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_grow(1.)
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(FG))
-                            .child(format!("始终允许的设备 ({})", always_allow.len())),
-                    )
-                    .child(
-                        chip_button(("allow-add", 1), "添加").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                let allow = &this.settings.always_allow;
-                                if let Some(p) = this.peers.iter().find(|p| {
-                                    !allow.contains(&p.id) && !allow.contains(&p.name)
-                                }).cloned() {
-                                    this.settings.always_allow.push(p.id);
-                                    save_settings(&this.settings);
-                                    this.notice = format!("已添加始终允许的设备：{}", p.name);
-                                } else {
-                                    this.notice = "暂无可添加的设备（先在首页等手机/平板出现）".into();
-                                }
-                                cx.notify();
-                            },
-                        )),
-                    ),
-            );
-        if always_allow.is_empty() {
-            allow_card = allow_card.child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(rgb(MUTED))
-                    .child("暂无设备"),
-            );
-        } else {
-            let mut list = div().flex().flex_row().flex_wrap().gap(px(6.)).w_full();
-            for (i, id) in always_allow.iter().enumerate() {
-                let name = self
-                    .peers
-                    .iter()
-                    .find(|p| &p.id == id)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| id.clone());
-                let rm = id.clone();
-                list = list.child(
-                    chip_button(("allowc", i), &format!("{name}  ✕")).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.settings.always_allow.retain(|x| x != &rm);
-                            save_settings(&this.settings);
-                            cx.notify();
-                        },
-                    )),
-                );
-            }
-            allow_card = allow_card.child(list);
-        }
-        col = col.child(allow_card);
-
         // 收到文件后
         fn after_row(
             id: &'static str,
@@ -2460,9 +2395,26 @@ impl NiuDrop {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(12.5))
-                            .text_color(rgb(0x3a3a40))
-                            .child("本机名称（显示在对方列表里）"),
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(0x3a3a40))
+                                    .child("本机名称（显示在对方列表里）"),
+                            )
+                            .when(show_saved, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(0x2f8f6b))
+                                        .child("已保存"),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -2512,16 +2464,7 @@ impl NiuDrop {
                                         this.notice = "设置已保存".into();
                                         cx.notify();
                                     })),
-                            )
-                            .when(show_saved, |row| {
-                                row.child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(12.))
-                                        .text_color(rgb(0x2f8f6b))
-                                        .child("已保存"),
-                                )
-                            }),
+                            ),
                     )
                     .child(
                         div()
@@ -2976,37 +2919,33 @@ impl NiuDrop {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
-                                            .text_color(rgb(MUTED))
-                                            .w_full()
-                                            .child("只做小米手机 / 华为平板 ↔ 电脑互传的轻量 Windows 客户端"),
+                                            .id("btn-update")
+                                            .self_start()
+                                            .h(px(28.))
+                                            .px(px(14.))
+                                            .mt(px(4.))
+                                            .flex()
+                                            .items_center()
+                                            .rounded(px(8.))
+                                            .bg(rgb(0x2c2c33))
+                                            .text_color(rgb(WHITE))
+                                            .text_size(px(12.5))
+                                            .cursor_pointer()
+                                            .child("检查更新")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.notice = "正在检查更新…".into();
+                                                spawn_update_check(this.tx.clone(), true);
+                                                cx.notify();
+                                            })),
                                     ),
                             ),
                     )
                     .child(
                         div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .id("btn-update")
-                                    .h(px(30.))
-                                    .px(px(16.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(8.))
-                                    .bg(rgb(0x2c2c33))
-                                    .text_color(rgb(WHITE))
-                                    .text_size(px(12.5))
-                                    .cursor_pointer()
-                                    .child("检查更新")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.notice = "正在检查更新…".into();
-                                        spawn_update_check(this.tx.clone(), true);
-                                        cx.notify();
-                                    })),
-                            ),
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .w_full()
+                            .child("只做小米手机 / 华为平板 ↔ 电脑互传的轻量 Windows 客户端"),
                     ),
             )
             // 项目链接
@@ -3677,7 +3616,7 @@ fn main() {
                 let main_entity = entity.clone();
                 // 首帧先放在主窗口内部、主窗口后面完成初始化绘制（用户看不到），随后移到屏幕外隐藏
                 let (mx, my) = winfloat::initial_main_pos();
-                // 首帧就使用最终尺寸 470x104，避免之后 SetWindowPos 改尺寸时 GPUI 仍按初始小尺寸布局，
+                // 首帧就使用最终尺寸 500x100，避免之后 SetWindowPos 改尺寸时 GPUI 仍按初始小尺寸布局，
                 // 导致卡片底部留出一条白边、看起来像两层边框
                 let fb = Bounds::new(
                     gpui::point(px(mx), px(my)),
@@ -3691,7 +3630,7 @@ fn main() {
                         focus: false,
                         is_minimizable: false,
                         is_resizable: false,
-                        window_background: gpui::WindowBackgroundAppearance::Opaque,
+                        window_background: gpui::WindowBackgroundAppearance::Transparent,
                         ..Default::default()
                     },
                     move |window, cx| {
@@ -3719,8 +3658,8 @@ fn main() {
     });
 }
 
-const FLOAT_W: f32 = 470.0;
-const FLOAT_H: f32 = 104.0;
+const FLOAT_W: f32 = 500.0;
+const FLOAT_H: f32 = 100.0;
 
 struct FloatView {
     app: gpui::Entity<NiuDrop>,
@@ -3830,8 +3769,8 @@ impl Render for FloatView {
                 }),
             )
         };
-        let title = if has_defaults && n > 0 {
-            format!("拖到这里，直接发给默认设备（{} 台）", n)
+        let title = if has_defaults {
+            "拖到这里，直接发给默认设备".to_string()
         } else {
             "拖到这里，发送到附近设备".to_string()
         };
@@ -3864,7 +3803,7 @@ impl Render for FloatView {
             } else {
                 0.0
             };
-            let fill_w = (frac * 350.0).max(0.0);
+            let fill_w = (frac * 280.0).max(0.0);
             let send_title = if asking {
                 if peer.trim().is_empty() {
                     "等待对方确认…".to_string()
@@ -3971,7 +3910,7 @@ impl Render for FloatView {
             } else {
                 0.0
             };
-            let fill_w = (frac * 350.0).max(0.0);
+            let fill_w = (frac * 280.0).max(0.0);
             let who = if sender.trim().is_empty() {
                 "手机".to_string()
             } else {
@@ -4258,19 +4197,7 @@ mod winfloat {
                 "bottom" => (work.right - gap - w, work.bottom - gap - h),
                 _ => (work.right - gap - w, cy),
             };
-            // 将窗口本身裁成圆角，四个角彻底透明，不会露出矩形窗口边
-            let radius = ((26.0 * scale).round() as i32).max(2) + 1;
-            let rgn = windows_sys::Win32::Graphics::Gdi::CreateRoundRectRgn(
-                0,
-                0,
-                w + 1,
-                h + 1,
-                radius * 2,
-                radius * 2,
-            );
-            if !rgn.is_null() {
-                windows_sys::Win32::Graphics::Gdi::SetWindowRgn(hwnd as HWND, rgn, 1);
-            }
+            // 透明窗口 + GPU 圆角（不再用 SetWindowRgn 1 位裁剪，避免圆角锯齿）
             SetWindowPos(
                 hwnd as HWND,
                 HWND_TOPMOST,

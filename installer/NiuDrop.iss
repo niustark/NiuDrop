@@ -57,3 +57,39 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM nekodrop-xiaomi.exe"; Flags:
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+procedure AddFwRule(RuleName, ExePath: string);
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="' + RuleName + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall add rule name="' + RuleName + '" dir=in action=allow program="' + ExePath + '" enable=yes profile=any', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure DeleteFwRule(RuleName: string);
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="' + RuleName + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    AddFwRule('NiuDrop Xiaomi receiver', ExpandConstant('{app}\nekodrop-xiaomi.exe'));
+    AddFwRule('NiuDrop Huawei share', ExpandConstant('{app}\nekodrop-huaweishare.exe'));
+    AddFwRule('NiuDrop App', ExpandConstant('{app}\NiuDrop.exe'));
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    DeleteFwRule('NiuDrop Xiaomi receiver');
+    DeleteFwRule('NiuDrop Huawei share');
+    DeleteFwRule('NiuDrop App');
+  end;
+end;
