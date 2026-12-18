@@ -1472,7 +1472,6 @@ impl NiuDrop {
                         .bg(rgb(WHITE))
                         .border_1()
                         .border_color(rgb(if is_default { PRIMARY } else { 0xdcdce2 }))
-                        .relative()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -3656,18 +3655,25 @@ fn main() {
                         app.start_xiaomi(cx);
                     }
                     if std::env::var_os("NIUDROP_DEMO").is_some() {
-                        app.peers.push(PeerInfo {
-                            id: "demo-mi".into(),
-                            name: "牛牛牛的Xiaomi 17 Ultra".into(),
-                            model: "Xiaomi 17 Ultra".into(),
-                            proto: "xiaomi",
-                        });
-                        app.peers.push(PeerInfo {
-                            id: "demo-hw".into(),
-                            name: "MatePad Pro".into(),
-                            model: "Huawei tablet".into(),
-                            proto: "huawei",
-                        });
+                        let demo_devices: [(&str, &str, &str); 8] = [
+                            ("铁牛的Xiaomi 17 Ultra", "Xiaomi 17 Ultra", "xiaomi"),
+                            ("铁牛的MatePad Air", "HUAWEI MatePad Air", "huawei"),
+                            ("华为 Mate 70 Pro", "HUAWEI Mate 70 Pro", "huawei"),
+                            ("小米 Pad 7", "Xiaomi Pad 7", "xiaomi"),
+                            ("书房的 MateBook", "HUAWEI MateBook", "huawei"),
+                            ("客厅的 MatePad", "HUAWEI MatePad 11", "huawei"),
+                            ("Xiaomi 15", "Xiaomi 15", "xiaomi"),
+                            ("HUAWEI Pura 80", "HUAWEI Pura 80", "huawei"),
+                        ];
+                        for (i, (name, model, proto)) in demo_devices.into_iter().enumerate() {
+                            app.peers.push(PeerInfo {
+                                id: format!("demo-{i}"),
+                                name: name.into(),
+                                model: model.into(),
+                                proto,
+                            });
+                        }
+                        app.settings.default_devices = vec!["demo-0".into()];
                         app.history.push(HistItem {
                             name: "Annotation_20261112_232206.jpg".into(),
                             folder: r"D:\Backup\Downloads\Niudrop".into(),
@@ -3716,6 +3722,7 @@ fn main() {
                             window,
                             |_app, window, _cx| {
                                 if !window.is_window_active()
+                                    && std::env::var_os("NIUDROP_DEMO").is_none()
                                     && !tray::is_quitting()
                                     && !tray::dialog_open()
                                 {
