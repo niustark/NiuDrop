@@ -1,0 +1,243 @@
+//! Xiaomi account HTTP helpers.
+use super::account::Credentials;
+use crate::{
+    Result,
+    common::{aes_decrypt, aes_encrypt, epoch_secs},
+};
+use anyhow::{Context, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rand::RngCore;
+use reqwest::Client;
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+
+const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+pub(super) fn is_trusted_xiaomi_url(raw: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return false;
+    };
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    ["xiaomi.com", "mi.com", "mi-img.com", "xiaomi.net"]
+        .iter()
+        .any(|suffix| lower == *suffix || lower.ends_with(&format!(".{suffix}")))
+}
+
+pub(super) fn trusted_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("too many redirects");
+        }
+        if is_trusted_xiaomi_url(attempt.url().as_str()) {
+            attempt.follow()
+        } else {
+            attempt.error("blocked redirect to untrusted or non-HTTPS origin")
+        }
+    })
+}
+
+/// Builds an HTTPS-only `reqwest::Client` that refuses all redirects (used for cookie-bearing POSTs).
+pub(super) fn build_no_redirect_client(timeout: Duration) -> Result<Client> {
+    Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(timeout.min(Duration::from_secs(10)))
+        .timeout(timeout)
+        .user_agent(format!(
+            "MiHyperConnectLite/{} ({})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS
+        ))
+        .build()
+        .context("failed to build no-redirect Xiaomi HTTP client")
+}
+
+/// Builds an HTTPS-only `reqwest::Client` restricted to trusted Xiaomi domains on redirects.
+pub fn build_trusted_client(timeout: Duration) -> Result<Client> {
+    build_trusted_client_with_cookies(timeout, None)
+}
+
+pub(super) fn build_trusted_client_with_cookies(
+    timeout: Duration,
+    cookies: Option<std::sync::Arc<reqwest::cookie::Jar>>,
+) -> Result<Client> {
+    let mut builder = Client::builder()
+        .https_only(true)
+        .redirect(trusted_redirect_policy())
+        .connect_timeout(timeout.min(Duration::from_secs(10)))
+        .timeout(timeout)
+        .user_agent(format!(
+            "MiHyperConnectLite/{} ({})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS
+        ));
+    if let Some(jar) = cookies {
+        builder = builder.cookie_provider(jar);
+    }
+    builder
+        .build()
+        .context("failed to build trusted Xiaomi HTTP client")
+}
+
+pub(super) async fn read_bytes_limited(mut response: reqwest::Response) -> Result<Vec<u8>> {
+    if let Some(len) = response.content_length() {
+        ensure!(
+            len <= MAX_HTTP_BODY_BYTES as u64,
+            "Xiaomi account HTTP response exceeds size limit ({len} bytes)"
+        );
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(http_error)? {
+        ensure!(
+            out.len()
+                .checked_add(chunk.len())
+                .is_some_and(|n| n <= MAX_HTTP_BODY_BYTES),
+            "Xiaomi account HTTP response exceeded size limit"
+        );
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+pub(crate) fn required<'a>(v: &'a serde_json::Value, key: &str) -> Result<&'a str> {
+    v[key]
+        .as_str()
+        .with_context(|| format!("account response missing field {key}"))
+}
+fn random(n: usize) -> Vec<u8> {
+    let mut b = vec![0; n];
+    rand::thread_rng().fill_bytes(&mut b);
+    b
+}
+fn escape(s: &str) -> String {
+    let mut out = String::new();
+    for byte in s.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(byte as char)
+        } else {
+            out.push_str(&format!("%{byte:02X}"))
+        }
+    }
+    out
+}
+pub(super) async fn account_post(
+    client: &Client,
+    c: &Credentials,
+    path: &str,
+    data: &[u8],
+) -> Result<serde_json::Value> {
+    let nonce = [
+        random(8),
+        ((epoch_secs() / 60) as u32).to_be_bytes().to_vec(),
+    ]
+    .concat();
+    let key = Sha256::digest([STANDARD.decode(&c.security)?, nonce.clone()].concat());
+    let encrypted = STANDARD.encode(aes_encrypt(&key, data)?);
+    let hash: String = random(10)
+        .into_iter()
+        .map(|v| {
+            b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[(v % 62) as usize]
+                as char
+        })
+        .collect();
+    let signature = STANDARD.encode(Sha256::digest(
+        format!(
+            "POST&{path}&data={encrypted}&rc4_hash__={hash}&{}",
+            STANDARD.encode(key)
+        )
+        .as_bytes(),
+    ));
+    let body = format!(
+        "_nonce={}&data={}&rc4_hash__={}&signature={}",
+        escape(&STANDARD.encode(nonce)),
+        escape(&encrypted),
+        escape(&hash),
+        escape(&signature)
+    );
+    let url = format!("{}/app{path}", c.region.idm_origin());
+    ensure!(
+        is_trusted_xiaomi_url(&url),
+        "refusing to send Xiaomi account credentials to untrusted URL"
+    );
+    let response = client
+        .post(&url)
+        .header("User-Agent", "IDM")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("X-XIAOMI-PROTOCAL-FLAG", "PROTOCAL-HTTPS")
+        .header("MIOT-ENCRYPT-ALGORITHM", "ENCRYPT-AES")
+        .header("SHA-ALGORITHM", "HASH-SHA256")
+        .header("Cookie", c.cookie())
+        .timeout(Duration::from_secs(25))
+        .body(body)
+        .send()
+        .await
+        .map_err(http_error)?
+        .error_for_status()
+        .map_err(http_error)?;
+    let raw = read_bytes_limited(response).await?;
+    let clear = if raw.starts_with(b"{") {
+        raw.to_vec()
+    } else {
+        aes_decrypt(&key, &STANDARD.decode(raw)?)?
+    };
+    let value: serde_json::Value = serde_json::from_slice(&clear)?;
+    ensure!(
+        value["code"].as_i64() == Some(0),
+        "account request failed, code={}",
+        value["code"]
+    );
+    Ok(value["result"].clone())
+}
+
+pub(super) async fn json_response(response: reqwest::Response) -> Result<serde_json::Value> {
+    let bytes = read_bytes_limited(response.error_for_status().map_err(http_error)?).await?;
+    let bytes = bytes.strip_prefix(b"&&&START&&&").unwrap_or(&bytes);
+    Ok(serde_json::from_slice(bytes)?)
+}
+
+// OAuth callback and polling URLs contain short-lived secrets. Remove the URL
+// before converting to the user-visible error chain.
+pub(super) fn http_error(error: reqwest::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Xiaomi account HTTP request failed: {}",
+        error.without_url()
+    )
+}
+
+// A generic SSO cookie must not replace the service-specific STS token.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn build_trusted_client_and_url_policy_enforce_https_xiaomi_origins() {
+        assert!(is_trusted_xiaomi_url(
+            "https://account.xiaomi.com/pass/serviceLogin"
+        ));
+        assert!(is_trusted_xiaomi_url("https://idm.api.io.mi.com/app/test"));
+        assert!(is_trusted_xiaomi_url("https://cdn.mi-img.com/a.png"));
+        assert!(!is_trusted_xiaomi_url("http://account.xiaomi.com/test"));
+        assert!(!is_trusted_xiaomi_url("https://evilxiaomi.com/test"));
+        assert!(!is_trusted_xiaomi_url("https://xiaomi.com.evil.test/x"));
+
+        let client = build_trusted_client(Duration::from_secs(5)).expect("client builds");
+        // Plain HTTP must be rejected locally by `https_only(true)` without connecting.
+        let err = client
+            .get("http://127.0.0.1:9/never")
+            .send()
+            .await
+            .expect_err("plain HTTP must be blocked");
+        let msg = err.to_string().to_ascii_lowercase();
+        assert!(
+            err.is_builder() || msg.contains("https") || msg.contains("scheme"),
+            "unexpected error for blocked HTTP URL: {err:?}"
+        );
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "mi-proto"
+version = "2.3.2"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+description = "Pure-Rust Lyra / HyperConnect wire schemas (prost) and framing codecs, vendored from Aurum807/mi-hyperconnect-lite"
+
+[dependencies]
+aes-gcm = "0.10"
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+hex = "0.4"
+prost = "0.14"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+
+[build-dependencies]
+prost-build = "0.14"
+protoc-bin-vendored = "3"
+

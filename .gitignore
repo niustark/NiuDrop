@@ -1,0 +1,28 @@
+/target
+*.log
+*.png
+settings.json
+
+/dist
+
+# local research notes (not published)
+/research-notes
+
+# 本地更新记录（不上传 GitHub）
+/CHANGELOG.md
+
+# 反馈服务：依赖、本地密钥与 Wrangler 缓存（禁止提交）
+# 服务端源码只保留在本地，不上传到公开仓库
+/fb-niudrop/
+node_modules/
+**/node_modules/
+.secrets/
+**/.secrets/
+.wrangler/
+**/.wrangler/
+.mf/
+**/.mf/
+*.env
+
+# 本机构建缓存配置（不同机器路径不同）
+/.cargo/

@@ -1,0 +1,70 @@
+NiuDrop 第三方组件与许可声明
+================================
+
+一、本项目各组件的许可
+----------------------
+1. NiuDrop 主程序（NiuDrop.exe）与安装/卸载工具（NiuDrop-Setup.exe、Uninstall.exe、AddFirewallRule.exe）
+   许可：Apache License 2.0（Apache-2.0）
+   完整条文见随附 licenses/LICENSE。
+   版权：NiuDrop 作者及贡献者。
+
+2. 小米互传引擎（XiaoMiShare.exe，crates/niudrop-xiaomi）
+   许可：MIT License
+   实现：基于 MIT 许可的 mi-hyperconnect-lite（Aurum807）与 HyperClix 协议定义重写，并保留 NiuDrop 的 HyperOS 2 兼容处理（DeviceType=4 身份、BLE PCM 广播、能力声明等）；传输已改为纯局域网 KCP 收发，不再使用 Wi-Fi Direct / P2P 切网路径。
+   完整条文见随附 licenses/LICENSE-MIT-MI-HYPERCONNECT-LITE.txt。
+
+3. 华为分享引擎（HuaweiShare.exe，crates/niudrop-huaweishare）与互传联盟引擎（OPPOshare.exe，crates/niudrop-opposhare）
+   许可：GNU General Public License v3.0 only（GPL-3.0-only）
+   来源：华为分享引擎的协议流程依据 anDrop（https://github.com/TakeruF/androp）公开的 Python 运行时与探测脚本，由 NiuDrop 使用 Rust 独立重新实现，并于 2026-12-23 整包重写；原始行为与协议细节归 anDrop 作者 TakeruF 及贡献者所有。互传联盟引擎同为独立 GPL-3.0-only 组件。
+   完整条文见随附 licenses/LICENSE-GPL-3.0.txt；对应源码获取方式见 licenses/SOURCE.txt。
+
+上述 XiaoMiShare.exe、HuaweiShare.exe、OPPOshare.exe 均为独立可执行程序，与主程序通过标准输入输出通信。
+
+二、第三方组件
+--------------
+1. mi-hyperconnect-lite（crates/mi-core、crates/mi-proto 及其依赖）
+   项目：https://github.com/Aurum807/mi-hyperconnect-lite
+   许可：MIT License
+   版权：Copyright (c) 2026 Aurum807 及贡献者。
+   用途：跨平台 Xiaomi HyperConnect / Lyra 协议栈、账号认证、会话与 MiShare 传输。
+   修改：作为独立 worker 接入 NiuDrop 的标准输入输出协议，保留 HyperOS 2 兼容处理；传输改用纯局域网 KCP，不再进行 P2P 升级或切换网卡。
+
+2. HyperClix 小米互联协议定义（crates/mi-proto/proto）
+   项目：https://github.com/ZeroFormStudio/HyperClix
+   许可：MIT License，Copyright (c) 2026 linglitel，完整条文见 licenses/LICENSE.hyperclix.txt。
+   用途：Lyra / auth / mirror / features protobuf schema 与报文格式。
+
+3. KCP（crates/mi-core/vendor/kcp）
+   项目：https://github.com/skywind3000/kcp
+   许可：MIT License，Copyright (c) 2017 Lin Wei，完整条文见 licenses/LICENSE-MIT-KCP.txt。
+   用途：Lyra 控制通道的可靠 UDP 传输。
+
+4. anDrop
+   项目：https://github.com/TakeruF/androp
+   许可：GPL-3.0-only
+   用途：crates/niudrop-huaweishare 的协议行为参考与独立重新实现依据。
+
+5. GPUI / gpui_platform 0.3.0
+   项目：https://github.com/zed-industries/zed
+   许可：Apache-2.0（仅 Apache-2.0）
+   版权：Copyright 2022-2025 Zed Industries, Inc. 及贡献者。
+   用途：NiuDrop 桌面界面框架，其 Apache-2.0 许可与主程序许可兼容。
+
+6. Rust 开源依赖（通过 crates.io 获取）
+   各依赖的具体版本与许可证见 Cargo.lock 及 crates.io 包内 LICENSE 文件；主要采用 MIT、Apache-2.0、BSD 等宽松许可。
+
+三、完整许可文本与对应源码
+--------------------------
+随程序提供的文件（位于安装目录 licenses/ 下）：
+- LICENSE：Apache-2.0 完整条文（主程序与安装器）
+- LICENSE-GPL-3.0.txt：GPL-3.0 完整条文（HuaweiShare.exe、OPPOshare.exe）
+- LICENSE.hyperclix.txt：MIT 完整条文（HyperClix 协议定义）
+- LICENSE-MIT-MI-HYPERCONNECT-LITE.txt：MIT 完整条文（mi-hyperconnect-lite / XiaoMiShare.exe）
+- LICENSE-MIT-KCP.txt：MIT 完整条文（KCP）
+- THIRD-PARTY-NOTICES.txt：本文件
+- SOURCE.txt：对应版本源码获取方式
+
+NiuDrop 源码仓库：https://github.com/niustark/Niudrop
+mi-hyperconnect-lite 上游仓库：https://github.com/Aurum807/mi-hyperconnect-lite
+HyperClix 上游仓库：https://github.com/ZeroFormStudio/HyperClix
+anDrop 上游仓库：https://github.com/TakeruF/androp

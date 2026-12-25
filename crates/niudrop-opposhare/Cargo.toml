@@ -1,0 +1,38 @@
+[package]
+name = "niudrop-opposhare"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "OPPOshare"
+path = "src/main.rs"
+
+[dependencies]
+aes = "0.8"
+base64.workspace = true
+block-padding = "0.3"
+cbc = { version = "0.1", features = ["alloc"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+p256 = { workspace = true, features = ["ecdh"] }
+rand = "0.8"
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json.workspace = true
+sha1 = "0.11"
+sha2.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+uuid.workspace = true
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Win32_System_Com",
+] }
+windows-future = "0.3"

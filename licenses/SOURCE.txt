@@ -1,0 +1,21 @@
+NiuDrop 对应版本源码获取方式
+============================
+
+1. NiuDrop 主程序、安装器与各协议引擎
+   源码仓库：https://github.com/niustark/Niudrop
+   对应版本：以本次发行包文件名中的版本号为准，可在仓库 Releases / Tags 中获取同一版本的完整源码。
+   构建环境：Windows x64、Rust 稳定版 1.92 及以上、cargo；工作区构建命令：
+     cargo build --release --workspace
+
+2. 小米互传引擎（XiaoMiShare.exe，MIT）
+   本仓库 crates/niudrop-xiaomi基于 MIT 许可的 mi-hyperconnect-lite：
+     https://github.com/Aurum807/mi-hyperconnect-lite
+   以及其内置的 HyperClix 协议定义（MIT，https://github.com/ZeroFormStudio/HyperClix）。
+   修改后的完整源码随本仓库 crates/niudrop-xiaomi、crates/mi-core、crates/mi-proto 提供；对应上游原始源码见上述仓库。
+
+3. 华为分享与互传联盟引擎（GPL-3.0-only）
+   上游参考：anDrop，https://github.com/TakeruF/androp
+   NiuDrop 的 crates/niudrop-huaweishare 为基于 anDrop 公开 Python 运行时与探测脚本的 Rust 重实现，华为分享相关文件于 2026-12-23 重写；修改后的完整源码见上述 NiuDrop 源码仓库。crates/niudrop-opposhare 同为 GPL-3.0-only 独立组件。
+
+4. 第三方 Rust 依赖
+   完整版本清单见仓库根目录 Cargo.lock；各依赖可通过 crates.io 获取对应版本源码。
