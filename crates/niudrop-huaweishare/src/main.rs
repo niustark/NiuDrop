@@ -153,10 +153,11 @@ impl Host {
             phone,
             folder: &self.folder,
         };
+        let sender_for_ask = sender.clone();
         let ask = |count: usize, total: u64| async move {
             emit(
                 "asked",
-                json!({"id":id,"sender":sender,"model":"Huawei","waits":true,"contact":false,"total":total,
+                json!({"id":id,"sender":sender_for_ask,"model":"Huawei","waits":true,"contact":false,"total":total,
         "files":vec![json!({"name":"","type":""});count.min(999)]}),
             );
             matches!(timeout(Duration::from_secs(45), answer).await, Ok(Ok(true)))
@@ -181,7 +182,7 @@ impl Host {
         )
         .await
         {
-            Ok(Some(paths)) => {
+            Ok(receive::Outcome::Received(paths)) => {
                 let names: Vec<_> = paths
                     .iter()
                     .filter_map(|p| p.file_name())
@@ -192,7 +193,30 @@ impl Host {
                     json!({"id":id,"folder":self.folder,"names":names}),
                 );
             }
-            Ok(None) => emit("lost", json!({"id":id,"reason":"cancelled"})),
+            Ok(receive::Outcome::InsufficientSpace {
+                total,
+                required,
+                available,
+            }) => {
+                hlog(format!(
+                    "receive rejected: destination volume lacks free space id={id} sender={sender} folder={} total={total} required={required} available={available}",
+                    self.folder.display()
+                ));
+                emit(
+                    "lost",
+                    json!({
+                        "id": id,
+                        "reason": "insufficient_space",
+                        "total": total,
+                        "required": required,
+                        "available": available,
+                        "folder": self.folder,
+                    }),
+                );
+            }
+            Ok(receive::Outcome::Cancelled) => {
+                emit("lost", json!({"id":id,"reason":"cancelled"}))
+            }
             Err(e) => emit("lost", json!({"id":id,"reason":e.to_string()})),
         }
     }

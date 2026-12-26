@@ -81,7 +81,14 @@ async fn one_round(accept: bool) -> io::Result<()> {
         if delivery != send::Sent::Delivered {
             return Err(io::Error::other("sender did not report Delivered"));
         }
-        let written = stored.ok_or_else(|| io::Error::other("receiver stored nothing"))?;
+        let written = match stored {
+            receive::Outcome::Received(paths) => paths,
+            other => {
+                return Err(io::Error::other(format!(
+                    "receiver stored nothing: {other:?}"
+                )));
+            }
+        };
         if written.len() != sources.len() {
             return Err(io::Error::other("receiver stored wrong file count"));
         }
@@ -96,7 +103,9 @@ async fn one_round(accept: bool) -> io::Result<()> {
         if delivery != send::Sent::Declined {
             return Err(io::Error::other("sender did not report Declined"));
         }
-        if stored.is_some() || std::fs::read_dir(inbox)?.next().is_some() {
+        if !matches!(stored, receive::Outcome::Cancelled)
+            || std::fs::read_dir(inbox)?.next().is_some()
+        {
             return Err(io::Error::other("declined transfer wrote files"));
         }
     }

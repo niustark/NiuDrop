@@ -623,6 +623,33 @@ fn friendly_fail_reason(reason: &str) -> String {
     }
 }
 
+/// 按 1024 进制显示容量，统一保留 1 位小数。
+fn fmt_capacity(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let value = bytes as f64;
+    if value >= GB {
+        format!("{:.1} GB", value / GB)
+    } else if value >= MB {
+        format!("{:.1} MB", value / MB)
+    } else if value >= KB {
+        format!("{:.1} KB", value / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// 华为分享因接收盘空间不足被拒时，在电脑端明确展示原因和数字。
+fn huawei_space_reject_notice(total: u64, required: u64, available: u64) -> String {
+    format!(
+        "华为分享已拒绝：接收目录所在盘剩余 {}，不足以接收 {} 的文件（至少需要 {}）。请清理该盘或在设置中更换接收目录",
+        fmt_capacity(available),
+        fmt_capacity(total),
+        fmt_capacity(required)
+    )
+}
+
 /// 把拖入/粘贴的路径展开为可发送的普通文件清单；目录递归收集其内部文件，忽略读不到/不存在的项。
 fn collect_dir_files(dir: &std::path::Path, out: &mut Vec<String>) {
     let entries = match std::fs::read_dir(dir) {
@@ -1351,6 +1378,17 @@ impl NiuDrop {
                 }
                 "lost" => {
                     let id = v["id"].as_str().unwrap_or_default();
+                    let reason = v["reason"].as_str().unwrap_or("");
+                    let space_rejected = reason == "insufficient_space";
+                    if space_rejected {
+                        let total = v["total"].as_u64().unwrap_or(0);
+                        let required = v["required"]
+                            .as_u64()
+                            .unwrap_or_else(|| total.saturating_add(16 << 20));
+                        let available = v["available"].as_u64().unwrap_or(0);
+                        self.notice =
+                            huawei_space_reject_notice(total, required, available);
+                    }
                     // 只处理当前正在进行的接收任务；传输成功后 worker 重新挂起的空闲接收
                     // 在会话正常关闭时也会失败一次，不能拿它覆盖“已收到文件”的提示。
                     if self
@@ -1359,11 +1397,14 @@ impl NiuDrop {
                         .is_some_and(|inc| id.is_empty() || inc.id == id)
                     {
                         self.incoming = None;
-                        let reason = v["reason"].as_str().unwrap_or("");
-                        self.notice = match v["rxStage"].as_str().filter(|s| !s.is_empty()) {
-                            Some(stage) => format!("传输取消或中断（{}）: {reason}", rx_stage_label(stage)),
-                            None => format!("传输取消或中断: {reason}"),
-                        };
+                        if !space_rejected {
+                            self.notice = match v["rxStage"].as_str().filter(|s| !s.is_empty()) {
+                                Some(stage) => {
+                                    format!("传输取消或中断（{}）: {reason}", rx_stage_label(stage))
+                                }
+                                None => format!("传输取消或中断: {reason}"),
+                            };
+                        }
                     }
                     self.schedule_pump_send_queue(cx);
                 }

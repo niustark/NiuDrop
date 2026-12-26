@@ -37,6 +37,16 @@ use tokio::{
 pub const PORTS: std::ops::Range<u16> = 38790..38820;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 const FOREVER: Duration = Duration::from_secs(86_400);
+const DISK_HEADROOM_BYTES: u64 = 16 << 20;
+
+/// Returns `(required, available)` when the destination volume cannot hold the
+/// offered files plus headroom. `None` means "enough space or unknown free space".
+fn space_shortfall(total: u64, available: Option<u64>) -> Option<(u64, u64)> {
+    let required = total.saturating_add(DISK_HEADROOM_BYTES);
+    available
+        .filter(|&free| free <= required)
+        .map(|free| (required, free))
+}
 
 pub async fn listen(address: Ipv4Addr) -> io::Result<TcpListener> {
     let mut error = io::Error::from(io::ErrorKind::AddrInUse);
@@ -55,6 +65,20 @@ pub struct Job<'a> {
     pub local: Ipv4Addr,
     pub phone: Ipv4Addr,
     pub folder: &'a Path,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// All files were received and stored under the destination directory.
+    Received(Vec<PathBuf>),
+    /// Declined by the user, cancelled, or the peer hung up.
+    Cancelled,
+    /// Rejected before asking because the destination volume lacks free space.
+    InsufficientSpace {
+        total: u64,
+        required: u64,
+        available: u64,
+    },
 }
 
 enum Event {
@@ -86,7 +110,7 @@ pub async fn receive<A, F>(
     stop: impl Future<Output = ()>,
     ask: A,
     mut progress: impl FnMut(u64, u64),
-) -> io::Result<Option<Vec<PathBuf>>>
+) -> io::Result<Outcome>
 where
     A: FnOnce(usize, u64) -> F,
     F: Future<Output = bool>,
@@ -103,20 +127,27 @@ where
     workers.spawn(control_reader(read_half, events_out.clone()));
     tokio::pin!(stop);
 
-    let headroom = offer.total.saturating_add(16 << 20);
-    let enough_disk = free_space(job.folder).is_none_or(|free| free > headroom);
-    if !enough_disk {
-        eprintln!("Huawei Share: destination volume lacks free space");
+    if let Some((required, available)) = space_shortfall(offer.total, free_space(job.folder)) {
+        eprintln!(
+            "Huawei Share: destination volume lacks free space (folder={}, total={}, required={required}, available={available})",
+            job.folder.display(),
+            offer.total
+        );
+        write(&mut control_out, &session.app(&word(1, "user_reject"), 5)).await?;
+        return Ok(Outcome::InsufficientSpace {
+            total: offer.total,
+            required,
+            available,
+        });
     }
-    let proceed = enough_disk
-        && tokio::select! {
-            answer = ask(offer.count, offer.total) => answer,
-            _ = peer_hung_up(&mut events, &session) => return Ok(None),
-            _ = &mut stop => false,
-        };
+    let proceed = tokio::select! {
+        answer = ask(offer.count, offer.total) => answer,
+        _ = peer_hung_up(&mut events, &session) => return Ok(Outcome::Cancelled),
+        _ = &mut stop => false,
+    };
     if !proceed {
         write(&mut control_out, &session.app(&word(1, "user_reject"), 5)).await?;
-        return Ok(None);
+        return Ok(Outcome::Cancelled);
     }
     write(&mut control_out, &session.app(&word(1, "user_confirm"), 0)).await?;
 
@@ -143,7 +174,10 @@ where
             let _ = timeout(Duration::from_secs(3), await_control_reply(&mut events)).await;
         }
     }
-    outcome
+    outcome.map(|paths| match paths {
+        Some(paths) => Outcome::Received(paths),
+        None => Outcome::Cancelled,
+    })
 }
 
 async fn await_control_reply(events: &mut mpsc::Receiver<Event>) {
@@ -162,6 +196,24 @@ async fn peer_hung_up(events: &mut mpsc::Receiver<Event>, session: &Session) {
         if cancelled {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_shortfall_requires_total_plus_headroom() {
+        let total = 1024 * 1024 * 1024u64;
+        let required = total + (16 << 20);
+        assert_eq!(space_shortfall(total, Some(required - 1)), Some((required, required - 1)));
+        assert_eq!(space_shortfall(total, Some(required + 1)), None);
+        assert_eq!(space_shortfall(total, None), None);
+        assert_eq!(
+            space_shortfall(u64::MAX, Some(0)),
+            Some((u64::MAX, 0))
+        );
     }
 }
 

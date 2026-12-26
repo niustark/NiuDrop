@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if !prompt_seen {
                 return Err("receiver never asked for confirmation".into());
             }
-            if outcome.is_some() != accept {
+            if matches!(outcome, receive::Outcome::Received(_)) != accept {
                 return Err("receiver result does not match decision".into());
             }
         }
