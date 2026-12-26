@@ -82,7 +82,9 @@ pub(super) fn network_device(
             Vec::new(),
         ));
     }
-    services.push(device_service("pcmanager", "universalClipboard", vec![1]));
+    if o.publish_clipboard {
+        services.push(device_service("pcmanager", "universalClipboard", vec![1]));
+    }
     services.push(device_service(
         "com.milink.service",
         "publicMetadataVersion",

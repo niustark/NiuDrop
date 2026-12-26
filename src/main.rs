@@ -124,11 +124,48 @@ struct Settings {
     /// 主窗口上次关闭时的位置与尺寸（物理像素：[x, y, w, h]）
     window_geom: Option<[i32; 4]>,
 }
+/// 默认接收目录：系统“下载”文件夹下的 NiuDrop。
+/// 用 Known Folder 而不是写死 `%USERPROFILE%\Downloads`，兼容用户把下载目录迁到其他盘的情况。
+fn default_receive_folder() -> String {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+        let mut ptr: *mut u16 = std::ptr::null_mut();
+        let hr = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut ptr);
+        if hr >= 0 && !ptr.is_null() {
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let base = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            CoTaskMemFree(ptr as *const core::ffi::c_void);
+            if !base.is_empty() {
+                return std::path::Path::new(&base)
+                    .join("NiuDrop")
+                    .to_string_lossy()
+                    .into_owned();
+            }
+        }
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    match home {
+        Some(h) => h
+            .join("Downloads")
+            .join("NiuDrop")
+            .to_string_lossy()
+            .into_owned(),
+        None => "NiuDrop".into(),
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             device_name: "牛投".into(),
-            folder: r"D:\Backup\Downloads\Niudrop".into(),
+            folder: default_receive_folder(),
             huawei: true,
             xiaomi: true,
             oppo: false,
@@ -314,8 +351,10 @@ fn load_settings() -> Settings {
         .ok()
         .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
         .unwrap_or_default();
-    if s.folder.eq_ignore_ascii_case(r"D:\Backup\Downloads\niudrop") {
-        s.folder = r"D:\Backup\Downloads\Niudrop".into();
+    // 早期版本把开发机的下载目录写死为默认值；读到该路径时改为本机“下载\NiuDrop”。
+    let default_dir = default_receive_folder();
+    if s.folder.trim().is_empty() || s.folder.eq_ignore_ascii_case(r"D:\Backup\Downloads\niudrop") {
+        s.folder = default_dir;
     }
     // 旧三档设置里的 contacts 已废弃，统一回落到逐次询问
     if s.auto_accept != "all" {
@@ -477,6 +516,7 @@ struct NiuDrop {
     send_done: u64,
     send_total: u64,
     send_peer: String,
+    send_job_id: Option<String>,
     selected_default: Option<String>,
     docked: bool,
     /// 窗口位置/尺寸变化后延迟落盘的到期时间
@@ -524,12 +564,22 @@ struct NiuDrop {
     fb_reply_edit: gpui::Entity<Edit>,
     fb_selected: Option<String>,
     fb_diag_on: bool,
+    /// 反馈表单里“查看要发送的内容”是否展开
+    fb_preview_open: bool,
+    /// 展开预览时缓存的重信息（分类、是否带诊断、预览上下文）
+    fb_preview_ctx: Option<(String, bool, feedback::SubmitPreviewContext)>,
+    /// 监听反馈输入框变化，让预览内容随输入实时刷新
+    fb_edit_subs: Vec<gpui::Subscription>,
     fb_msg: String,
     fb_busy: bool,
     fb_images: Vec<feedback::FeedbackImage>,
     /// 后台轮询反馈是否“处理完成”的计时与在途标记（2 分钟一次）
     fb_poll_last: Option<std::time::Instant>,
     fb_poll_pending: bool,
+    /// 彩蛋：连点标题栏 NiuDrop 7 下的计数、上次点击时间与虚拟设备开关
+    logo_clicks: u8,
+    logo_click_last: Option<std::time::Instant>,
+    easter_devices: bool,
 }
 
 /// 单文件超过此大小发送前提示确认（FAT32 存储等无法保存 >4GB 的单个文件）
@@ -953,6 +1003,7 @@ impl NiuDrop {
             .unwrap_or_else(|| peer_id.clone());
         self.last_send = Some((proto.to_string(), peer_id.clone(), files.clone()));
         self.pending_send = Some((peer_name.clone(), files.clone()));
+        self.send_job_id = Some(id.clone());
         self.send_active = true;
         self.send_asking = true;
         self.send_done = 0;
@@ -966,6 +1017,42 @@ impl NiuDrop {
         );
         self.notice = format!("正在发送 {} 个文件…", files.len());
         cx.notify();
+    }
+
+    /// 悬浮窗右键：中断当前发送或接收任务
+    pub(crate) fn cancel_active_transfer(&mut self, cx: &mut Context<Self>) {
+        if self.send_active {
+            let id = self.send_job_id.clone().unwrap_or_default();
+            if let Some((proto, _, _)) = self.last_send.clone() {
+                self.cmd_to(&proto, json!({"do":"cancel","id":id}));
+            }
+            self.send_active = false;
+            self.send_asking = false;
+            self.send_done = 0;
+            self.send_total = 0;
+            self.send_speed = 0.0;
+            self.send_sample = None;
+            self.send_job_id = None;
+            self.pending_send = None;
+            self.last_send = None;
+            self.notice = "已取消传输".into();
+            self.schedule_pump_send_queue(cx);
+            cx.notify();
+            return;
+        }
+        if let Some(inc) = self.incoming.take() {
+            if inc.state == 0 {
+                self.cmd_to(
+                    inc.proto,
+                    json!({"do":"answer","id":inc.id,"accept":false}),
+                );
+            } else {
+                self.cmd_to(inc.proto, json!({"do":"cancel","id":inc.id}));
+            }
+            self.notice = "已取消传输".into();
+            self.schedule_pump_send_queue(cx);
+            cx.notify();
+        }
     }
 
     /// 发送失败后自动重试（最多 3 次，指数退避）；已完成文件从重试列表中移除
@@ -1231,14 +1318,21 @@ impl NiuDrop {
                     self.schedule_pump_send_queue(cx);
                 }
                 "lost" => {
-                    if self.incoming.as_ref().is_none_or(|inc| Some(inc.id.as_str()) == v["id"].as_str() || v["id"].is_null()) {
+                    let id = v["id"].as_str().unwrap_or_default();
+                    // 只处理当前正在进行的接收任务；传输成功后 worker 重新挂起的空闲接收
+                    // 在会话正常关闭时也会失败一次，不能拿它覆盖“已收到文件”的提示。
+                    if self
+                        .incoming
+                        .as_ref()
+                        .is_some_and(|inc| id.is_empty() || inc.id == id)
+                    {
                         self.incoming = None;
+                        let reason = v["reason"].as_str().unwrap_or("");
+                        self.notice = match v["rxStage"].as_str().filter(|s| !s.is_empty()) {
+                            Some(stage) => format!("传输取消或中断（{}）: {reason}", rx_stage_label(stage)),
+                            None => format!("传输取消或中断: {reason}"),
+                        };
                     }
-                    let reason = v["reason"].as_str().unwrap_or("");
-                    self.notice = match v["rxStage"].as_str().filter(|s| !s.is_empty()) {
-                        Some(stage) => format!("传输取消或中断（{}）: {reason}", rx_stage_label(stage)),
-                        None => format!("传输取消或中断: {reason}"),
-                    };
                     self.schedule_pump_send_queue(cx);
                 }
                 "send" => {
@@ -1261,6 +1355,7 @@ impl NiuDrop {
                         _ => {
                             self.send_active = false;
                             self.send_asking = false;
+                            self.send_job_id = None;
                         }
                     }
                     let mut retrying = false;
@@ -1323,9 +1418,13 @@ impl NiuDrop {
                             "已发送".into()
                         }
                         "declined" => "对方拒绝了（可能是手机存储空间不足或已锁屏）".into(),
+                        "cancelled" | "canceled" => "已取消传输".into(),
                         "failed" => {
                             let reason = v["reason"].as_str().unwrap_or("").to_string();
-                            if self.try_auto_retry(&reason, cx) {
+                            let low = reason.to_ascii_lowercase();
+                            if low.contains("cancel") || reason.contains("取消") {
+                                "已取消传输".into()
+                            } else if self.try_auto_retry(&reason, cx) {
                                 retrying = true;
                                 self.notice.clone()
                             } else {
@@ -1515,6 +1614,10 @@ impl Drop for NiuDrop {
 
 impl NiuDrop {
     fn capture_window_geom(&mut self, window: &Window) {
+        // 隐藏到托盘时窗口停在屏幕外，此时的位置/尺寸不记录，避免覆盖正常记忆
+        if !main_window_visible() {
+            return;
+        }
         if let Some(rect) = dock::window_rect(window) {
             // 每块显示器各记一份：位置 + 逻辑客户区尺寸（跨 DPI 自动换算）
             dock::remember_window_layout(window, rect);
@@ -1794,9 +1897,6 @@ fn main() {
                     }
                     // 无边框 PopUp 窗口补上系统缩放入口（四边/四角可拖动调整大小）
                     dock::enable_main_resize(window);
-                    if settings_main.start_hidden {
-                        tray::hide_main();
-                    }
                 }
                 let tx_for_poll = tx_main.clone();
                 let entity = cx.new(|cx| {
@@ -1835,6 +1935,7 @@ fn main() {
                         send_done: 0,
                         send_total: 0,
                         send_peer: String::new(),
+                        send_job_id: None,
                         selected_default: None,
                         docked: false,
                         geom_dirty_at: None,
@@ -1865,12 +1966,22 @@ fn main() {
                         fb_reply_edit,
                         fb_selected: None,
                         fb_diag_on: true,
+                        fb_preview_open: false,
+                        fb_preview_ctx: None,
+                        fb_edit_subs: Vec::new(),
                         fb_msg: String::new(),
                         fb_busy: false,
                         fb_images: Vec::new(),
                         fb_poll_last: None,
                         fb_poll_pending: false,
+                        logo_clicks: 0,
+                        logo_click_last: None,
+                        easter_devices: false,
                     };
+                    let fb_desc_watch = app.fb_desc_edit.clone();
+                    let fb_contact_watch = app.fb_contact_edit.clone();
+                    app.fb_edit_subs.push(cx.observe(&fb_desc_watch, |_, _, cx| cx.notify()));
+                    app.fb_edit_subs.push(cx.observe(&fb_contact_watch, |_, _, cx| cx.notify()));
                     if app.settings.huawei {
                         app.start_huawei(cx);
                     }
@@ -1992,6 +2103,18 @@ fn main() {
         )
         .detach_and_log_err(cx);
         cx.activate(true);
+        // 启动隐藏：GPUI 首次摆放窗口会晚于创建回调，延迟一点再移出屏幕，避免被初始定位覆盖
+        #[cfg(windows)]
+        if settings.start_hidden {
+            let timer = cx
+                .background_executor()
+                .timer(Duration::from_millis(200));
+            cx.spawn(async move |_cx| {
+                timer.await;
+                tray::hide_main();
+            })
+            .detach();
+        }
     });
 }
 

@@ -260,6 +260,45 @@ pub fn decode_tcp(key: &[u8; 16], body: &[u8]) -> Result<FileChunk> {
     decode_tcp_in_place(&cipher, &nonce, &tag, body[28..].to_vec())
 }
 
+/// TCP 数据帧固定头部长度：6 字节保留 + 4 字节长度 + 12 字节 nonce + 16 字节 tag
+pub const TCP_PACKET_HEADER_LEN: usize = 38;
+
+/// 原地加密封包：调用方预留前 38 字节头部，密文数据区从 38 开始。
+/// 避免把分块再复制一份到新的封包缓冲区。
+pub fn tcp_packet_in_place(
+    cipher: &Aes128Gcm,
+    id: i32,
+    offset: i64,
+    mut packet: Vec<u8>,
+) -> Result<Vec<u8>> {
+    ensure!(
+        packet.len() >= TCP_PACKET_HEADER_LEN,
+        "MiExpress TCP packet buffer missing header prefix"
+    );
+    let data_len = i32::try_from(packet.len() - TCP_PACKET_HEADER_LEN)?;
+    let metadata = streamlet(id, offset, data_len);
+    let metadata_len = u16::try_from(metadata.len())?;
+    packet.extend_from_slice(&metadata);
+    packet.extend_from_slice(&metadata_len.to_be_bytes());
+    let length = u32::try_from(packet.len() - 10)?;
+    let nonce = rand::random::<[u8; 12]>();
+    packet[0..6].fill(0);
+    packet[6..10].copy_from_slice(&length.to_be_bytes());
+    packet[10..22].copy_from_slice(&nonce);
+    packet[22..38].fill(0);
+    #[allow(deprecated)]
+    let tag = cipher
+        .encrypt_in_place_detached(
+            Nonce::from_slice(&nonce),
+            b"",
+            &mut packet[TCP_PACKET_HEADER_LEN..],
+        )
+        .map_err(|_| anyhow::anyhow!("MiExpress TCP packet encryption failed"))?;
+    #[allow(deprecated)]
+    packet[22..38].copy_from_slice(tag.as_slice());
+    Ok(packet)
+}
+
 /// Single-allocation in-place encrypt producing `[0;6][len:4][nonce:12][tag:16][ciphertext]`.
 /// An empty payload marks EOF at the given stream offset.
 pub fn tcp_packet_with_cipher(
@@ -366,6 +405,25 @@ mod tests {
         assert_eq!(eof_chunk.id, 3);
         assert_eq!(eof_chunk.offset, 4096 + payload.len() as u64);
         assert!(eof_chunk.data.is_empty());
+    }
+
+    #[test]
+    fn tcp_packet_in_place_roundtrips_large_chunk() {
+        let key = [11u8; 16];
+        let cipher = new_cipher(&key).unwrap();
+        let payload: Vec<u8> = (0..1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let mut packet = Vec::with_capacity(TCP_PACKET_HEADER_LEN + payload.len() + 128);
+        packet.resize(TCP_PACKET_HEADER_LEN, 0);
+        packet.extend_from_slice(&payload);
+        let pkt = tcp_packet_in_place(&cipher, 1, 123456, packet).unwrap();
+        let length = u32::from_be_bytes(pkt[6..10].try_into().unwrap()) as usize;
+        assert_eq!(10 + length, pkt.len());
+        let nonce: [u8; 12] = pkt[10..22].try_into().unwrap();
+        let tag: [u8; 16] = pkt[22..38].try_into().unwrap();
+        let chunk = decode_tcp_in_place(&cipher, &nonce, &tag, pkt[38..].to_vec()).unwrap();
+        assert_eq!(chunk.id, 1);
+        assert_eq!(chunk.offset, 123456);
+        assert_eq!(chunk.data, payload);
     }
 
     #[test]

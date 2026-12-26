@@ -26,7 +26,7 @@ mod imp {
     use windows::Win32::Foundation::{
         COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, POINTL, WPARAM,
     };
-    use windows::Win32::Graphics::Gdi::ValidateRect;
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
     use windows::Win32::System::Com::{
         DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL,
     };
@@ -190,7 +190,13 @@ mod imp {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
-                let _ = unsafe { ValidateRect(Some(hwnd), None) };
+                // 分层窗口必须成对调用 BeginPaint/EndPaint 清掉更新区域；
+                // 只 ValidateRect 会让系统持续重投 WM_PAINT，消息泵空转占满一个 CPU 核。
+                unsafe {
+                    let mut ps = PAINTSTRUCT::default();
+                    let _ = BeginPaint(hwnd, &mut ps);
+                    let _ = EndPaint(hwnd, &ps);
+                }
                 LRESULT(0)
             }
             _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

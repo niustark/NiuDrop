@@ -2,9 +2,34 @@
 use crate::*;
 use super::*;
 
+/// 彩蛋虚拟设备（按九宫格空位补齐，不参与真实发现与发送）
+const EASTER_PEERS: [(&str, &str, &'static str); 8] = [
+    ("小米 15 Ultra", "Xiaomi HyperOS", "xiaomi"),
+    ("小米 Pad 7", "Xiaomi HyperOS Pad", "xiaomi"),
+    ("华为 Mate 70 Pro", "HarmonyOS 5", "huawei"),
+    ("华为 MatePad Pro", "HarmonyOS 5 Pad", "huawei"),
+    ("OPPO Find X8", "ColorOS 15", "oppo"),
+    ("一加 13", "ColorOS 15", "oppo"),
+    ("真我 GT7 Pro", "realme UI 6.0", "oppo"),
+    ("vivo X200 Pro", "OriginOS 5", "oppo"),
+];
+
 impl NiuDrop {
     pub(crate) fn home_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let peer_count = self.peers.len();
+        // 雷达：同心圆 + 中央本机圆盘 + 环上设备节点（图标/名称/协议）
+        let mut peers_snapshot = self.peers.clone();
+        if self.easter_devices && peers_snapshot.len() < 8 {
+            let need = 8 - peers_snapshot.len();
+            for (idx, (name, model, proto)) in EASTER_PEERS.iter().take(need).enumerate() {
+                peers_snapshot.push(PeerInfo {
+                    id: format!("easter:{idx}"),
+                    name: (*name).to_string(),
+                    model: (*model).to_string(),
+                    proto,
+                });
+            }
+        }
+        let peer_count = peers_snapshot.len();
         let mut col = div()
             .id("home-scroll")
             .flex()
@@ -40,7 +65,6 @@ impl NiuDrop {
             );
 
         // 雷达：同心圆 + 中央本机圆盘 + 环上设备节点（图标/名称/协议）
-        let peers_snapshot = self.peers.clone();
         let host = host_kind(&self.settings.device_icon);
         let cy = 165.0_f32;
         let update_prompt = if self.update_dismissed {
@@ -191,6 +215,7 @@ impl NiuDrop {
             let peer_name_2 = p.name.clone();
             let peer_id_3 = p.id.clone();
             let peer_name_3 = p.name.clone();
+            let is_easter = p.id.starts_with("easter:");
             let is_default = self.settings.default_devices.first().is_some_and(|x| x == &p.id);
             radar = radar
                 .child(
@@ -215,8 +240,10 @@ impl NiuDrop {
                                 .border_color(rgb(PRIMARY))
                                 .shadow_md()
                         })
-                        .drag_over::<ExternalPaths>(|s, _p, _w, _cx| {
-                            s.bg(rgb(0xd8f3e6)).border_color(rgb(0x7fd3b0))
+                        .when(!is_easter, |disc| {
+                            disc.drag_over::<ExternalPaths>(|s, _p, _w, _cx| {
+                                s.bg(rgb(0xd8f3e6)).border_color(rgb(0x7fd3b0))
+                            })
                         })
                         .child(device_svg(kind, 24., FG))
                         .when(is_default, |disc| {
@@ -242,24 +269,26 @@ impl NiuDrop {
                                     ),
                             )
                         })
-                        .on_mouse_down(gpui::MouseButton::Right, cx.listener({
-                            let peer_id = peer_id.clone();
-                            let peer_name = peer_name.clone();
-                            move |this, _, _, cx| {
-                                this.toggle_default_device(&peer_id, &peer_name, cx);
-                            }
-                        }))
-                        .on_drop(cx.listener({
-                            let peer_id = peer_id.clone();
-                            move |this, drop: &ExternalPaths, _, cx| {
-                                let files: Vec<String> = drop
-                                    .paths()
-                                    .iter()
-                                    .map(|p| p.to_string_lossy().to_string())
-                                    .collect();
-                                this.send_to_peer(&peer_id, files, cx);
-                            }
-                        })),
+                        .when(!is_easter, |disc| {
+                            disc.on_mouse_down(gpui::MouseButton::Right, cx.listener({
+                                let peer_id = peer_id.clone();
+                                let peer_name = peer_name.clone();
+                                move |this, _, _, cx| {
+                                    this.toggle_default_device(&peer_id, &peer_name, cx);
+                                }
+                            }))
+                            .on_drop(cx.listener({
+                                let peer_id = peer_id.clone();
+                                move |this, drop: &ExternalPaths, _, cx| {
+                                    let files: Vec<String> = drop
+                                        .paths()
+                                        .iter()
+                                        .map(|p| p.to_string_lossy().to_string())
+                                        .collect();
+                                    this.send_to_peer(&peer_id, files, cx);
+                                }
+                            }))
+                        }),
                 )
                 .child(
                     div()
@@ -282,24 +311,26 @@ impl NiuDrop {
                                 .truncate()
                                 .child(p.name.clone()),
                         )
-                        .on_mouse_down(gpui::MouseButton::Right, cx.listener({
-                            let peer_id = peer_id_2.clone();
-                            let peer_name = peer_name_2.clone();
-                            move |this, _, _, cx| {
-                                this.toggle_default_device(&peer_id, &peer_name, cx);
-                            }
-                        }))
-                        .on_drop(cx.listener({
-                            let peer_id = peer_id_2.clone();
-                            move |this, drop: &ExternalPaths, _, cx| {
-                                let files: Vec<String> = drop
-                                    .paths()
-                                    .iter()
-                                    .map(|p| p.to_string_lossy().to_string())
-                                    .collect();
-                                this.send_to_peer(&peer_id, files, cx);
-                            }
-                        })),
+                        .when(!is_easter, |name| {
+                            name.on_mouse_down(gpui::MouseButton::Right, cx.listener({
+                                let peer_id = peer_id_2.clone();
+                                let peer_name = peer_name_2.clone();
+                                move |this, _, _, cx| {
+                                    this.toggle_default_device(&peer_id, &peer_name, cx);
+                                }
+                            }))
+                            .on_drop(cx.listener({
+                                let peer_id = peer_id_2.clone();
+                                move |this, drop: &ExternalPaths, _, cx| {
+                                    let files: Vec<String> = drop
+                                        .paths()
+                                        .iter()
+                                        .map(|p| p.to_string_lossy().to_string())
+                                        .collect();
+                                    this.send_to_peer(&peer_id, files, cx);
+                                }
+                            }))
+                        }),
                 )
                 .child(
                     div()
@@ -318,24 +349,26 @@ impl NiuDrop {
                                 .text_color(rgb(MUTED))
                                 .child(proto_label),
                         )
-                        .on_mouse_down(gpui::MouseButton::Right, cx.listener({
-                            let peer_id = peer_id_3.clone();
-                            let peer_name = peer_name_3.clone();
-                            move |this, _, _, cx| {
-                                this.toggle_default_device(&peer_id, &peer_name, cx);
-                            }
-                        }))
-                        .on_drop(cx.listener({
-                            let peer_id = peer_id_3.clone();
-                            move |this, drop: &ExternalPaths, _, cx| {
-                                let files: Vec<String> = drop
-                                    .paths()
-                                    .iter()
-                                    .map(|p| p.to_string_lossy().to_string())
-                                    .collect();
-                                this.send_to_peer(&peer_id, files, cx);
-                            }
-                        })),
+                        .when(!is_easter, |proto| {
+                            proto.on_mouse_down(gpui::MouseButton::Right, cx.listener({
+                                let peer_id = peer_id_3.clone();
+                                let peer_name = peer_name_3.clone();
+                                move |this, _, _, cx| {
+                                    this.toggle_default_device(&peer_id, &peer_name, cx);
+                                }
+                            }))
+                            .on_drop(cx.listener({
+                                let peer_id = peer_id_3.clone();
+                                move |this, drop: &ExternalPaths, _, cx| {
+                                    let files: Vec<String> = drop
+                                        .paths()
+                                        .iter()
+                                        .map(|p| p.to_string_lossy().to_string())
+                                        .collect();
+                                    this.send_to_peer(&peer_id, files, cx);
+                                }
+                            }))
+                        }),
                 );
         }
         if peers_snapshot.is_empty() {

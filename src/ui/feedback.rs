@@ -10,6 +10,8 @@ impl NiuDrop {
         self.fb_desc_edit.update(cx, |e, _| e.reset(String::new()));
         self.fb_contact_edit.update(cx, |e, _| e.reset(String::new()));
         self.fb_diag_on = true;
+        self.fb_preview_open = false;
+        self.fb_preview_ctx = None;
         self.fb_msg.clear();
         self.fb_busy = false;
         self.fb_images.clear();
@@ -362,7 +364,7 @@ impl NiuDrop {
 
         let mut card = div()
             .w(px(432.))
-            .max_h(px(580.))
+            .max_h(px(664.))
             .rounded(px(14.))
             .bg(rgb(WHITE))
             .px(px(18.))
@@ -373,6 +375,37 @@ impl NiuDrop {
 
         if view == 1 {
             let cat_now = self.fb_category.clone();
+            let diag_now = self.fb_diag_on;
+            if self.fb_preview_open {
+                let stale = self
+                    .fb_preview_ctx
+                    .as_ref()
+                    .map(|(cat, diag, _)| cat != &cat_now || *diag != diag_now)
+                    .unwrap_or(true);
+                if stale {
+                    let ctx = fb::load_preview_context(&cat_now, diag_now);
+                    self.fb_preview_ctx = Some((cat_now.clone(), diag_now, ctx));
+                }
+            }
+            let preview_open = self.fb_preview_open;
+            let preview_text = if preview_open {
+                self.fb_preview_ctx
+                    .as_ref()
+                    .map(|(_, _, ctx)| {
+                        let desc = self.fb_desc_edit.read(cx).text.clone();
+                        let contact = self.fb_contact_edit.read(cx).text.clone();
+                        fb::render_submit_preview(
+                            fb::category_label(&cat_now),
+                            &desc,
+                            &contact,
+                            ctx,
+                            &self.fb_images,
+                        )
+                    })
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let mut cat_row = div().flex().flex_row().items_center().gap(px(6.)).flex_wrap();
             for (idx, (val, label)) in fb::CATEGORIES.iter().enumerate() {
                 let active = cat_now.as_str() == *val;
@@ -559,6 +592,76 @@ impl NiuDrop {
                         .text_color(rgb(MUTED))
                         .child(diag_desc.replace('\n', " · ")),
                 );
+            }
+            let preview_header = div()
+                .id("fb-preview-toggle")
+                .cursor_pointer()
+                .w_full()
+                .h(px(32.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(if preview_open { 0xcfe6da } else { 0xe3e3e8 }))
+                .bg(rgb(if preview_open { 0xf0f8f4 } else { 0xf7f7f9 }))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .child(nav_svg(SVG_EYE, 15., 0x5a5a62))
+                .child(
+                    div()
+                        .flex_grow(1.)
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(0x3a3a40))
+                        .child("查看要发送的内容"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTED))
+                        .child(if preview_open { "收起" } else { "展开" }),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.fb_preview_open = !this.fb_preview_open;
+                    if !this.fb_preview_open {
+                        this.fb_preview_ctx = None;
+                    }
+                    cx.notify();
+                }));
+            if preview_open {
+                card = card.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(preview_header)
+                        .child(
+                            div()
+                                .id("fb-preview-body")
+                                .w_full()
+                                .max_h(px(130.))
+                                .overflow_y_scroll()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(0xe7e7ec))
+                                .bg(rgb(0xf7f7f9))
+                                .px(px(10.))
+                                .py(px(8.))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_size(px(10.5))
+                                        .line_height(px(16.))
+                                        .text_color(rgb(0x4a4a52))
+                                        .whitespace_normal()
+                                        .child(preview_text),
+                                ),
+                        ),
+                );
+            } else {
+                card = card.child(preview_header);
             }
             if !msg.is_empty() {
                 card = card.child(

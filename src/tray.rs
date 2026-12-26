@@ -14,6 +14,11 @@
     use windows_sys::core::PCWSTR;
 
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+    /// 主窗口当前是否处于“已显示”状态（隐藏到托盘时移出屏幕而不是 SW_HIDE）
+    static MAIN_SHOWN: AtomicBool = AtomicBool::new(false);
+    /// 主窗口隐藏时停放的位置（屏幕外）
+    const MAIN_PARK_X: i32 = -30000;
+    const MAIN_PARK_Y: i32 = -30000;
     static FLOAT_HWND: AtomicIsize = AtomicIsize::new(0);
     static QUITTING: AtomicBool = AtomicBool::new(false);
     static STARTED: AtomicBool = AtomicBool::new(false);
@@ -31,6 +36,8 @@
     static PENDING_FEEDBACK_OPEN: AtomicI64 = AtomicI64::new(0);
 
     const WM_TRAY: u32 = WM_APP + 1;
+    /// 再次启动 NiuDrop 时由第二个进程发给托盘窗口，让已有实例按当前鼠标所在屏幕唤出主窗口
+    const WM_APP_SHOW_MAIN: u32 = WM_APP + 2;
 
     /// 单实例：命名互斥体已存在说明已有实例在跑
     pub fn already_running() -> bool {
@@ -69,14 +76,33 @@
     /// 再次启动时把已有主窗口从托盘唤出来
     pub fn activate_existing() {
         unsafe {
+            // 优先把请求发给已有实例的托盘窗口，由它自己按当前显示器恢复并标记为已显示
+            let cls = wide("NiuDropTrayWnd");
+            let tray = FindWindowW(cls.as_ptr(), std::ptr::null());
+            if !tray.is_null() {
+                PostMessageW(tray, WM_APP_SHOW_MAIN, 0, 0);
+                return;
+            }
             FOUND.store(0, Ordering::SeqCst);
             EnumWindows(Some(find_main_proc), 0);
             let h = FOUND.load(Ordering::SeqCst);
             if h != 0 {
                 let hw = h as HWND;
-                ShowWindow(hw, SW_SHOWNORMAL);
+                let pt = cursor_point().unwrap_or(POINT { x: 0, y: 0 });
+                // 主窗口隐藏时停在屏幕外，这里按当前鼠标所在显示器移回屏幕内
+                move_main_to_monitor(hw, pt, false);
+                if IsIconic(hw) != 0 {
+                    ShowWindow(hw, SW_RESTORE);
+                }
                 SetForegroundWindow(hw);
             }
+        }
+    }
+
+    fn cursor_point() -> Option<POINT> {
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            (GetCursorPos(&mut pt) != 0).then_some(pt)
         }
     }
 
@@ -106,6 +132,8 @@
 
     pub fn set_main(hwnd: isize) {
         MAIN_HWND.store(hwnd, Ordering::SeqCst);
+        // 主窗口创建时默认是可见的；若设置启动隐藏，随后会由 hide_main 移出屏幕
+        MAIN_SHOWN.store(true, Ordering::SeqCst);
     }
 
     pub fn set_float(hwnd: isize) {
@@ -272,16 +300,52 @@
     }
 
     pub fn main_visible() -> bool {
+        if !MAIN_SHOWN.load(Ordering::SeqCst) {
+            return false;
+        }
         let h = MAIN_HWND.load(Ordering::SeqCst);
         h != 0 && unsafe { IsWindowVisible(h as HWND) != 0 && IsIconic(h as HWND) == 0 }
+    }
+
+    /// 把主窗口移到屏幕外停放，代替 ShowWindow(SW_HIDE)：
+    /// GPUI 窗口被 SW_HIDE 后再显示不会正常重绘，点击导航只改状态看不到界面变化。
+    unsafe fn park_main(hwnd: HWND) {
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                MAIN_PARK_X,
+                MAIN_PARK_Y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
     }
 
     /// 点 × 时隐藏主窗口到托盘
     pub fn hide_main() {
         let h = MAIN_HWND.load(Ordering::SeqCst);
         if h != 0 {
+            let hw = h as HWND;
+            let was_shown = MAIN_SHOWN.swap(false, Ordering::SeqCst);
             unsafe {
-                ShowWindow(h as HWND, SW_HIDE);
+                if was_shown {
+                    // 移出屏幕前先记住当前显示位置与尺寸，下次打开原位恢复
+                    let mut wr: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
+                    if GetWindowRect(hw, &mut wr) != 0 {
+                        let w = wr.right - wr.left;
+                        let ht = wr.bottom - wr.top;
+                        if w >= 200 && ht >= 200 && wr.left > -20000 && wr.top > -20000 {
+                            crate::dock::remember_window_layout_hwnd(
+                                hw,
+                                [wr.left, wr.top, w, ht],
+                            );
+                            crate::dock::persist_screen_layouts();
+                        }
+                    }
+                }
+                park_main(hw);
             }
         }
     }
@@ -313,9 +377,8 @@
                 if let Ok(mut t) = LAST_AUTOHIDE.lock() {
                     *t = Some(std::time::Instant::now());
                 }
-                unsafe {
-                    ShowWindow(h as HWND, SW_HIDE);
-                }
+                // 与点击关闭一致：移出屏幕而不是 SW_HIDE，避免 GPUI 重显后不重绘
+                hide_main();
                 return;
             }
         });
@@ -358,25 +421,27 @@
     }
 
     /// 把主窗口切到点击位置所在显示器：每块屏幕独立记忆上次的位置与尺寸；
-/// 目标屏幕没有历史记录时才用默认逻辑尺寸（480×720 按目标屏 DPI 放大）停到右下角。
-    fn move_main_to_monitor(hwnd: HWND, pt: POINT) {
-        use windows_sys::Win32::Graphics::Gdi::{
-            MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow,
-        };
+    /// 目标屏幕没有历史记录时才用默认逻辑尺寸（480×720 按目标屏 DPI 放大）停到右下角。
+    fn move_main_to_monitor(hwnd: HWND, pt: POINT, remember_current: bool) {
+        use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
         unsafe {
             let target = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-            let current = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             if target.is_null() {
                 return;
             }
-            // 离开前先把当前窗口几何记到它所在屏幕，切回来时恢复原样
-            let mut wr0: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd, &mut wr0) != 0 {
-                let w0 = wr0.right - wr0.left;
-                let h0 = wr0.bottom - wr0.top;
-                if w0 >= 200 && h0 >= 200 {
-                    crate::dock::remember_window_layout_hwnd(hwnd, [wr0.left, wr0.top, w0, h0]);
-                    crate::dock::persist_screen_layouts();
+            // 窗口在屏幕上时才把当前几何记到它所在屏幕（停在屏幕外时不能记录，否则会污染布局记忆）
+            if remember_current {
+                let mut wr0: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
+                if GetWindowRect(hwnd, &mut wr0) != 0 {
+                    let w0 = wr0.right - wr0.left;
+                    let h0 = wr0.bottom - wr0.top;
+                    if w0 >= 200 && h0 >= 200 && wr0.left > -20000 && wr0.top > -20000 {
+                        crate::dock::remember_window_layout_hwnd(
+                            hwnd,
+                            [wr0.left, wr0.top, w0, h0],
+                        );
+                        crate::dock::persist_screen_layouts();
+                    }
                 }
             }
             let target_rect = crate::dock::remembered_screen_layout(target)
@@ -394,26 +459,24 @@
                 h,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            if target != current {
-                // 跨屏移动可能触发 WM_DPICHANGED，由 GPUI 按目标屏 DPI 再调整一次；
-                // 这里核对实际尺寸/位置后补一次，保证精确落在目标屏记忆的几何上。
-                let mut wr2: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
-                if GetWindowRect(hwnd, &mut wr2) != 0 {
-                    if wr2.left != x
-                        || wr2.top != y
-                        || (wr2.right - wr2.left) != w
-                        || (wr2.bottom - wr2.top) != h
-                    {
-                        SetWindowPos(
-                            hwnd,
-                            std::ptr::null_mut(),
-                            x,
-                            y,
-                            w,
-                            h,
-                            SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
-                    }
+            // 跨屏移动可能触发 WM_DPICHANGED，由 GPUI 按目标屏 DPI 再调整一次；
+            // 这里核对实际尺寸/位置后补一次，保证精确落在目标屏记忆的几何上。
+            let mut wr2: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut wr2) != 0 {
+                if wr2.left != x
+                    || wr2.top != y
+                    || (wr2.right - wr2.left) != w
+                    || (wr2.bottom - wr2.top) != h
+                {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        x,
+                        y,
+                        w,
+                        h,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
                 }
             }
         }
@@ -423,17 +486,27 @@
     fn show_main_at(pt: Option<POINT>) {
         let h = MAIN_HWND.load(Ordering::SeqCst);
         if h != 0 {
+            let hw = h as HWND;
             if let Ok(mut t) = LAST_AUTOHIDE.lock() {
                 *t = None;
             }
+            let was_shown = MAIN_SHOWN.swap(true, Ordering::SeqCst);
+            // 从屏幕外唤回且没有指定点击点时，按当前鼠标所在显示器恢复
+            let move_pt = match pt {
+                Some(p) => Some(p),
+                None if !was_shown => cursor_point(),
+                None => None,
+            };
             unsafe {
-                if let Some(pt) = pt {
-                    move_main_to_monitor(h as HWND, pt);
+                if IsIconic(hw) != 0 {
+                    ShowWindow(hw, SW_RESTORE);
                 }
-                ShowWindow(h as HWND, SW_SHOWNORMAL);
-                SetWindowPos(h as HWND, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                SetWindowPos(h as HWND, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                SetForegroundWindow(h as HWND);
+                if let Some(p) = move_pt {
+                    move_main_to_monitor(hw, p, was_shown);
+                }
+                SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetWindowPos(hw, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetForegroundWindow(hw);
             }
         }
     }
@@ -462,6 +535,10 @@
                 return 0;
             }
             match msg {
+                WM_APP_SHOW_MAIN => {
+                    show_main_at(cursor_point());
+                    0
+                }
                 WM_TRAY => {
                     let ev = (lparam & 0xffff) as u32;
                     if ev == WM_LBUTTONUP {
@@ -469,7 +546,7 @@
                         if h != 0 {
                             let hw = h as HWND;
                             let pt = tray_click_point(hwnd);
-                            if IsWindowVisible(hw) != 0 && IsIconic(hw) == 0 {
+                            if main_visible() {
                                 // 可见时：点同一屏幕托盘图标就收起；点另一屏幕的托盘图标则把主窗口移过去
                                 let same_monitor = pt
                                     .map(|p| point_on_window_monitor(hw, p))

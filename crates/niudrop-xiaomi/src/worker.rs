@@ -13,6 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
@@ -108,6 +109,9 @@ fn connect_options(device_name: &str) -> ConnectOptions {
     ConnectOptions {
         device_name: device_name.to_string(),
         timeout: CONNECT_TIMEOUT,
+        // NiuDrop 不处理跨设备剪贴板；继续对外通告会导致 HyperOS 2 自动发起
+        // clipboard 通道，10 秒无响应后把整条物理连接一起拆掉，打断大文件传输。
+        publish_clipboard: false,
         ..Default::default()
     }
 }
@@ -125,6 +129,8 @@ async fn receive_loop(
     while !session.is_closed() {
         let job_id = format!("xlyra:{}", uuid::Uuid::new_v4());
         let mishare = MiShare::new(session.clone(), device_name.clone());
+        let announced = Arc::new(AtomicBool::new(false));
+        let announced_for_cb = announced.clone();
         let confirms_for_cb = confirms.clone();
         let id_for_cb = job_id.clone();
         let name_for_cb = peer_name.clone();
@@ -138,6 +144,7 @@ async fn receive_loop(
                 .collect();
             let total: u64 = files.iter().map(|f| f.size).sum();
             lock(&confirms_for_cb).insert(id_for_cb.clone(), tx);
+            announced_for_cb.store(true, Ordering::Release);
             emit(json!({
                 "event": "asked",
                 "id": id_for_cb,
@@ -162,12 +169,14 @@ async fn receive_loop(
         );
         let mut events = task.subscribe();
         let mut failed_fast = false;
+        let mut session_ended = false;
         let started = Instant::now();
         loop {
             match events.recv().await {
                 Ok(TransferEvent::Progress {
                     transferred, total, ..
                 }) => {
+                    announced.store(true, Ordering::Release);
                     emit(json!({
                         "event": "incoming",
                         "id": job_id,
@@ -199,6 +208,17 @@ async fn receive_loop(
                     break;
                 }
                 Ok(TransferEvent::Failed(reason)) => {
+                    // 上一笔传输完成后手机正常断开连接时，重新挂起的空闲接收会报
+                    // inbound channel wait interrupted: channel closed；此时还没向界面
+                    // 宣告过任何接收任务，静默结束即可，不能当成传输失败提示用户。
+                    if !announced.load(Ordering::Acquire)
+                        && (session.is_closed()
+                            || reason.contains("inbound channel wait interrupted")
+                            || reason.contains("connection is closed"))
+                    {
+                        session_ended = true;
+                        break;
+                    }
                     emit(json!({"event": "lost", "id": job_id, "reason": reason}));
                     failed_fast = started.elapsed() < Duration::from_secs(2);
                     break;
@@ -210,7 +230,7 @@ async fn receive_loop(
         }
         lock(&jobs).remove(&job_id);
         lock(&confirms).remove(&job_id);
-        if session.is_closed() {
+        if session_ended || session.is_closed() {
             break;
         }
         if failed_fast {

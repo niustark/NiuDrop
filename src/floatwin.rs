@@ -351,6 +351,13 @@ impl Render for FloatView {
                     winfloat::begin_drag(this.hwnd);
                 }),
             )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    let app = this.app.clone();
+                    app.update(cx, |app, cx| app.cancel_active_transfer(cx));
+                }),
+            )
             .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
                 let files: Vec<String> = drop
                     .paths()

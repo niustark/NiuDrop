@@ -204,6 +204,118 @@ pub(crate) fn diagnostics_text() -> String {
     s
 }
 
+/// 反馈提交内容预览所需的运行环境信息（与实际上传字段一致）。
+#[derive(Clone, Default)]
+pub(crate) struct SubmitPreviewContext {
+    pub diagnostics: String,
+    pub debug_log_name: Option<String>,
+    pub debug_log_text: String,
+    pub device_id: Option<String>,
+}
+
+/// 收集预览所需数据。实际提交时会用同样的函数生成 diagnostics / debugLog / deviceId。
+pub(crate) fn load_preview_context(category: &str, include_diag: bool) -> SubmitPreviewContext {
+    let diagnostics = if include_diag {
+        diagnostics_text()
+    } else {
+        String::new()
+    };
+    let debug_log = load_redacted_debug_log_pair(category);
+    SubmitPreviewContext {
+        diagnostics,
+        debug_log_name: debug_log.as_ref().map(|(name, _)| name.clone()),
+        debug_log_text: debug_log.map(|(_, text)| text).unwrap_or_default(),
+        device_id: cached_device_id(),
+    }
+}
+
+/// 生成“查看要发送的内容”里的可读预览，涵盖所有会随反馈上传的字段。
+pub(crate) fn render_submit_preview(
+    category_label: &str,
+    description: &str,
+    contact: &str,
+    ctx: &SubmitPreviewContext,
+    images: &[FeedbackImage],
+) -> String {
+    use std::fmt::Write as _;
+    const DEBUG_PREVIEW_CHARS: usize = 8000;
+
+    fn image_kb(im: &FeedbackImage) -> f64 {
+        let len = im.data.len();
+        let padding = im.data.bytes().rev().take_while(|b| *b == b'=').count();
+        (len * 3 / 4).saturating_sub(padding) as f64 / 1024.0
+    }
+
+    let desc = description.trim();
+    let contact = contact.trim();
+    let mut out = String::new();
+    let _ = writeln!(out, "应用: NiuDrop {}", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(out, "分类: {category_label}");
+    let _ = writeln!(out, "问题描述: {}", if desc.is_empty() { "（未填写）" } else { desc });
+    let _ = writeln!(out, "联系方式: {}", if contact.is_empty() { "（未填写）" } else { contact });
+    let _ = writeln!(
+        out,
+        "诊断信息: {}",
+        if ctx.diagnostics.is_empty() { "未附带" } else { "已附带" }
+    );
+    let _ = writeln!(out, "设备指纹: {}", match &ctx.device_id {
+        Some(id) => format!("{id}（SHA-256 哈希，不含原始 MAC）"),
+        None => "（无法获取，未附带）".into(),
+    });
+    if images.is_empty() {
+        let _ = writeln!(out, "截图: 无");
+    } else {
+        let list = images
+            .iter()
+            .enumerate()
+            .map(|(i, im)| {
+                let name = if im.name.is_empty() {
+                    format!("截图 {}", i + 1)
+                } else {
+                    im.name.clone()
+                };
+                format!("{name}（{:.1} KB）", image_kb(im))
+            })
+            .collect::<Vec<_>>()
+            .join("、");
+        let _ = writeln!(out, "截图: {} 张：{list}", images.len());
+    }
+    match (&ctx.debug_log_name, ctx.debug_log_text.is_empty()) {
+        (Some(name), false) => {
+            let _ = writeln!(
+                out,
+                "调试日志: {name}（已脱敏，完整提交 {:.1} KB）",
+                ctx.debug_log_text.len() as f64 / 1024.0
+            );
+        }
+        _ => {
+            let _ = writeln!(out, "调试日志: 无");
+        }
+    }
+    if !ctx.diagnostics.is_empty() {
+        out.push_str("\n--- 诊断信息 ---\n");
+        out.push_str(&ctx.diagnostics);
+        out.push('\n');
+    }
+    if let Some(name) = &ctx.debug_log_name
+        && !ctx.debug_log_text.is_empty()
+    {
+        let total_chars = ctx.debug_log_text.chars().count();
+        let _ = write!(out, "\n--- 调试日志 {name}（已脱敏）---\n");
+        if total_chars > DEBUG_PREVIEW_CHARS {
+            let preview: String = ctx.debug_log_text.chars().take(DEBUG_PREVIEW_CHARS).collect();
+            out.push_str(&preview);
+            let _ = write!(
+                out,
+                "\n…（预览仅显示前 {DEBUG_PREVIEW_CHARS} 字，实际提交完整脱敏日志）"
+            );
+        } else {
+            out.push_str(&ctx.debug_log_text);
+        }
+    }
+    out
+}
+
 /// 读取本机物理网卡 MAC 列表并哈希成设备标识，仅用于反馈服务端的重复提交限制。
 /// 不上传原始 MAC，服务端保存的也只是这个哈希值。
 fn device_fingerprint() -> Option<String> {
@@ -309,7 +421,7 @@ fn debug_log_name(category: &str) -> Option<&'static str> {
 
 /// 读取分类对应的调试日志，截取最近内容并脱敏后供上传。
 /// 不含时间戳绝对值、设备名、主机名、IP、MAC/UDID、端口、文件路径与设备封装字段。
-fn load_redacted_debug_log(category: &str) -> Option<serde_json::Value> {
+fn load_redacted_debug_log_pair(category: &str) -> Option<(String, String)> {
     const CAP: usize = 400 * 1024;
     let name = debug_log_name(category)?;
     let path = data_dir().join(name);
@@ -330,7 +442,12 @@ fn load_redacted_debug_log(category: &str) -> Option<serde_json::Value> {
     if text.trim().is_empty() {
         return None;
     }
-    Some(json!({ "name": name, "text": text }))
+    Some((name.to_string(), text))
+}
+
+fn load_redacted_debug_log(category: &str) -> Option<serde_json::Value> {
+    load_redacted_debug_log_pair(category)
+        .map(|(name, text)| json!({ "name": name, "text": text }))
 }
 
 fn redact_debug_log(raw: &str) -> String {

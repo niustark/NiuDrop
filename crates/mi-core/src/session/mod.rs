@@ -56,6 +56,11 @@ pub struct ConnectOptions {
     /// Local P2P device MAC advertised in inbound GC-only `SERVER_QUERY` replies.
     pub p2p_device_address: Option<String>,
     pub publish_mishare: bool,
+    /// Publish `pcmanager:universalClipboard` in Networking discovery.
+    /// Set to false when the client does not serve inbound clipboard channels:
+    /// HyperOS 2 treats an unanswered clipboard LogicalSync as a 10-second
+    /// logical-connection timeout and tears down the whole Physical link.
+    pub publish_clipboard: bool,
     /// Publish the notification service used by the phone's device-info filter.
     pub publish_notifications: bool,
     /// Protocol region. None follows the authenticated peer's advertised region.
@@ -76,6 +81,7 @@ impl Default for ConnectOptions {
             wifi_capabilities: None,
             p2p_device_address: None,
             publish_mishare: true,
+            publish_clipboard: true,
             publish_notifications: true,
             build_region: None,
             timeout: Duration::from_secs(30),

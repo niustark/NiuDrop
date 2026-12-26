@@ -260,6 +260,15 @@ pub fn install(
             .map_err(|e| format!("替换 {} 失败: {e}", dst.display()))?;
     }
 
+    // 全新安装（尚无 data/settings.json）时显式写入协议默认值：
+    // 华为/小米互传默认开启，OPPO/一加/真我互传默认关闭；升级时保留用户已有设置。
+    let data_dir = dir.join("data");
+    let settings_path = data_dir.join("settings.json");
+    if !settings_path.exists() {
+        let _ = fs::create_dir_all(&data_dir);
+        let _ = fs::write(&settings_path, r#"{"huawei":true,"xiaomi":true,"oppo":false}"#);
+    }
+
     progress.set(64, "正在写入卸载程序…");
     if !has_uninstaller {
         let self_exe = std::env::current_exe().map_err(|e| format!("获取当前程序路径失败: {e}"))?;

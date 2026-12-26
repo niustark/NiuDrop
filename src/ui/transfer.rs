@@ -25,7 +25,8 @@ impl NiuDrop {
         let hw_status = self.hw_status.clone();
         let mi_status = self.mi_status.clone();
         let op_status = self.op_status.clone();
-        let short_pc_name = short_pc_name();
+        // 仅在开启 OPPO 互传时检测并提示短电脑名，未开启时不检测。
+        let short_pc_name = if op_on { short_pc_name() } else { None };
         let ip = self.ip.map(|i| i.to_string()).unwrap_or_else(|| "无".into());
         let mi_account = xiaomi_account_label();
         let mi_signed = xiaomi_login::signed_in();

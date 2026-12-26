@@ -33,7 +33,7 @@ use prost::Message as _;
 
 pub(super) const SETUP_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
-const CHUNK_SIZE: usize = 256 * 1024;
+const CHUNK_SIZE: usize = 1024 * 1024;
 const MAX_CONTROL_SIZE: usize = 16 * 1024 * 1024;
 const TRICKLE_WINDOW: Duration = Duration::from_secs(30);
 const MIN_TRANSFER_BYTES_PER_SEC: u64 = 16 * 1024;
@@ -141,7 +141,6 @@ async fn send_files(
         let total = outgoing.files.iter().map(|(info, _)| info.size).sum();
         let count = outgoing.files.len();
         let mut files = Vec::with_capacity(count);
-        let mut buffer = vec![0; CHUNK_SIZE];
         let mut transferred = 0;
         let stream_start = Instant::now();
         for (index, (info, path)) in outgoing.files.into_iter().enumerate() {
@@ -161,14 +160,20 @@ async fn send_files(
             let mut rate_window_bytes: u64 = 0;
             while offset < length {
                 context.check_cancel()?;
-                let limit = (length - offset).min(buffer.len() as i64) as usize;
-                let read = source.read(&mut buffer[..limit]).await?;
+                let limit = (length - offset).min(CHUNK_SIZE as i64) as usize;
+                let mut packet =
+                    Vec::with_capacity(express::TCP_PACKET_HEADER_LEN + limit + 128);
+                packet.resize(express::TCP_PACKET_HEADER_LEN, 0);
+                let read = (&mut source)
+                    .take(limit as u64)
+                    .read_buf(&mut packet)
+                    .await?;
                 ensure!(
                     read != 0,
                     "file size changed during transfer: {}",
                     info.name
                 );
-                data.send(mode, id, offset, &buffer[..read], context)
+                data.send(mode, id, offset, packet, context)
                     .await?;
                 offset += read as i64;
                 transferred += read as u64;
@@ -323,6 +328,10 @@ impl Control {
                     let socket = crate::transport::net_bypass::bind_tcp_to_local(local)?;
                     let stream = socket.connect(SocketAddr::from((peer, port))).await?;
                     stream.set_nodelay(true)?;
+                    crate::transport::net_bypass::tune_tcp_stream_buffers(
+                        &stream,
+                        4 * 1024 * 1024,
+                    );
                     sockets.push(stream);
                 }
                 Ok::<_, std::io::Error>(sockets)
@@ -483,7 +492,7 @@ impl DataSockets {
         let first_error = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
         let mut lanes = Vec::with_capacity(sockets.len());
         for mut socket in sockets {
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<LaneMsg>(4);
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<LaneMsg>(16);
             let cipher_c = cipher.clone();
             let failed_c = failed.clone();
             let err_c = first_error.clone();
@@ -511,15 +520,15 @@ impl DataSockets {
                             {
                                 break;
                             }
-                            let pkt =
-                                match express::tcp_packet_with_cipher(&cipher_c, id, offset, &data)
-                                {
-                                    Ok(p) => p,
-                                    Err(e) => {
-                                        record_failure(e, &mut last_err, &failed_c, &err_c);
-                                        break;
-                                    }
-                                };
+                            let pkt = match express::tcp_packet_in_place(
+                                &cipher_c, id, offset, data,
+                            ) {
+                                Ok(p) => p,
+                                Err(e) => {
+                                    record_failure(e, &mut last_err, &failed_c, &err_c);
+                                    break;
+                                }
+                            };
                             match tokio::time::timeout(SETUP_TIMEOUT, socket.write_all(&pkt)).await
                             {
                                 Ok(Ok(())) => {}
@@ -590,7 +599,7 @@ impl DataSockets {
         mode: StreamMode,
         id: i32,
         offset: i64,
-        bytes: &[u8],
+        data: Vec<u8>,
         context: &TaskContext,
     ) -> Result<()> {
         self.check_failed()?;
@@ -605,7 +614,7 @@ impl DataSockets {
         let tx = &self.lanes[index];
         tokio::select! {
             _ = context.cancelled() => bail!("file transfer task cancelled"),
-            res = tx.send(LaneMsg::Chunk { id, offset, data: bytes.to_vec() }) => {
+            res = tx.send(LaneMsg::Chunk { id, offset, data }) => {
                 if res.is_err() {
                     self.check_failed()?;
                     bail!("MiExpress TCP lane writer closed");
@@ -645,7 +654,9 @@ impl DataSockets {
     }
 
     async fn send_eof(&mut self, id: i32, offset: i64, context: &TaskContext) -> Result<()> {
-        self.send(StreamMode::Ordered, id, offset, &[], context)
+        let mut eof = Vec::with_capacity(express::TCP_PACKET_HEADER_LEN + 128);
+        eof.resize(express::TCP_PACKET_HEADER_LEN, 0);
+        self.send(StreamMode::Ordered, id, offset, eof, context)
             .await?;
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         tokio::select! {

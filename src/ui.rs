@@ -258,6 +258,25 @@ pub(crate) fn organize_received(folder: &str, names: &[String]) -> Vec<(String, 
 }
 
 impl NiuDrop {
+    pub(crate) fn logo_click(&mut self, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        let rapid = self
+            .logo_click_last
+            .is_some_and(|t| now.duration_since(t) <= std::time::Duration::from_millis(1500));
+        self.logo_clicks = if rapid {
+            self.logo_clicks.saturating_add(1)
+        } else {
+            1
+        };
+        self.logo_click_last = Some(now);
+        if self.logo_clicks >= 7 {
+            self.easter_devices = !self.easter_devices;
+            self.logo_clicks = 0;
+            self.logo_click_last = None;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut row = div()
             .flex()
@@ -288,7 +307,29 @@ impl NiuDrop {
                     })),
             );
         }
-        // 标题栏空白/文字区域按住可拖动窗口；关闭按钮放在拖拽区之外，保证可点击
+        // 标题栏空白/状态文字区域按住可拖动窗口；关闭按钮放在拖拽区之外，保证可点击
+        // NiuDrop 品牌区单独留作点击彩蛋入口：连点 7 下填充 8 台虚拟设备。
+        let brand = div()
+            .id("brand-easter")
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .h_full()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.logo_click(cx);
+            }))
+            .child(nav_svg(SVG_AIRDROP, 16., 0x3a3a40))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(FG))
+                    .child("NiuDrop"),
+            );
         let drag_area = div()
             .id("win-drag")
             .flex()
@@ -299,15 +340,6 @@ impl NiuDrop {
             .h_full()
             .min_w_0()
             .window_control_area(WindowControlArea::Drag)
-            .child(nav_svg(SVG_AIRDROP, 16., 0x3a3a40))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(FG))
-                    .child("NiuDrop"),
-            )
             .child(div().flex_none().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x2f8f6b)))
             .child(
                 div()
@@ -322,7 +354,7 @@ impl NiuDrop {
                     )),
             )
             .child(div().flex_grow(1.).h(px(1.)));
-        row.child(drag_area)
+        row.child(brand).child(drag_area)
             .child(
                 div()
                     .id("win-close")

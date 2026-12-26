@@ -36,6 +36,8 @@ use prost::Message as _;
 const LANES: u8 = 8;
 const MAX_TCP_BODY: usize = 16 * 1024 * 1024;
 const DISK_SPACE_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
+/// 乱序分块重排窗口上限；超过后退回按到达顺序直写，避免占满内存
+const REORDER_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_MISHARE_FILES: usize = 2000;
 const MAX_MISHARE_SINGLE_FILE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 const MAX_MISHARE_TOTAL_BYTES: u64 = 200 * 1024 * 1024 * 1024;
@@ -596,6 +598,9 @@ async fn receive_express_task(
             cursor: 0,
             eof: false,
             ranges: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            pending_bytes: 0,
+            reorder: true,
         };
         let result = async {
             control.begin_receive(id).await?;
@@ -710,6 +715,10 @@ struct FileReceiver {
     cursor: u64,
     eof: bool,
     ranges: BTreeMap<u64, u64>,
+    /// 尚未按顺序落盘的乱序分块（按文件偏移索引）
+    pending: BTreeMap<u64, Vec<u8>>,
+    pending_bytes: usize,
+    reorder: bool,
 }
 
 impl FileReceiver {
@@ -737,6 +746,36 @@ impl FileReceiver {
             "MiExpress file chunk exceeds declared size"
         );
         self.record_range(chunk.offset, end)?;
+
+        if self.reorder {
+            self.pending_bytes += chunk.data.len();
+            self.pending.insert(chunk.offset, chunk.data);
+            if self.pending_bytes > REORDER_LIMIT_BYTES {
+                // 某个通道明显落后时，退回按到达顺序直接落盘，避免缓冲区无限增长
+                let pending = std::mem::take(&mut self.pending);
+                for (offset, data) in pending {
+                    if offset != self.cursor {
+                        self.file.seek(SeekFrom::Start(offset)).await?;
+                    }
+                    self.file.write_all(&data).await?;
+                    self.cursor = offset + data.len() as u64;
+                    self.written += data.len() as u64;
+                }
+                self.pending_bytes = 0;
+                self.reorder = false;
+                return Ok(count);
+            }
+            // 按文件偏移顺序连续写盘，避免并行通道乱序到达导致频繁 seek
+            while let Some(data) = self.pending.remove(&self.cursor) {
+                let len = data.len() as u64;
+                self.file.write_all(&data).await?;
+                self.cursor += len;
+                self.written += len;
+                self.pending_bytes -= data.len();
+            }
+            return Ok(count);
+        }
+
         if chunk.offset != self.cursor {
             self.file.seek(SeekFrom::Start(chunk.offset)).await?;
             self.cursor = chunk.offset;
@@ -796,7 +835,7 @@ impl ReceiveLanes {
             "[mishare receive] MiExpress TCP handshake sent: local={local}:{port} peers={allowed_peers:?} link={} lanes={LANES}",
             channel.link_kind()
         );
-        let (tx, chunks) = mpsc::channel(16);
+        let (tx, chunks) = mpsc::channel(32);
         let mut readers = JoinSet::new();
         let setup = async {
             while readers.len() < LANES.into() {
