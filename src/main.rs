@@ -26,7 +26,7 @@ pub(crate) use updater::{
 
 use gpui::prelude::*;
 use gpui::{
-    div, img, linear_color_stop, linear_gradient, px, rgba, rgb, size, App,
+    div, img, px, rgba, rgb, size, App,
     Bounds, Context, ExternalPaths, FontWeight, Image, ImageFormat, Render,
     Window, WindowBounds, WindowKind, WindowOptions,
 };

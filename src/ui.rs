@@ -90,21 +90,12 @@ pub(crate) fn chip_button(id: (&'static str, usize), text: &str) -> gpui::Statef
 
 
 pub(crate) fn toggle_switch(on: bool) -> impl IntoElement {
-    let base = div()
+    div()
         .w(px(40.))
         .h(px(22.))
-        .rounded_full();
-    let base = if on {
-        // CSS `0deg`：从上到下
-        base.bg(linear_gradient(
-            0.0,
-            linear_color_stop(rgb(0xfff1eb), 0.0),
-            linear_color_stop(rgb(0xace0f9), 1.0),
-        ))
-    } else {
-        base.bg(rgb(0xd0d0d6))
-    };
-    base.flex()
+        .rounded_full()
+        .bg(rgb(if on { 0xace0f9 } else { 0xd0d0d6 }))
+        .flex()
         .items_center()
         .child(
             div()
