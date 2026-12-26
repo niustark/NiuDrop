@@ -95,11 +95,11 @@ pub(crate) fn toggle_switch(on: bool) -> impl IntoElement {
         .h(px(22.))
         .rounded_full();
     let base = if on {
-        // CSS `-225deg` 等价于顺时针 `135deg`
+        // CSS `0deg`：从上到下
         base.bg(linear_gradient(
-            135.0,
-            linear_color_stop(rgb(0x7de2fc), 0.0),
-            linear_color_stop(rgb(0xb9b6e5), 1.0),
+            0.0,
+            linear_color_stop(rgb(0xfff1eb), 0.0),
+            linear_color_stop(rgb(0xace0f9), 1.0),
         ))
     } else {
         base.bg(rgb(0xd0d0d6))
@@ -264,7 +264,7 @@ impl NiuDrop {
             .h_full()
             .min_w_0()
             .window_control_area(WindowControlArea::Drag)
-            .child(div().flex_none().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(0x279968)))
+            .child(div().flex_none().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x279968)))
             .child(
                 div()
                     .min_w_0()

@@ -538,7 +538,7 @@ impl NiuDrop {
                         )
                         .child(
                             div()
-                                .w(px(190.))
+                                .w(px(230.))
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
