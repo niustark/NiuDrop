@@ -94,7 +94,7 @@ pub(crate) fn toggle_switch(on: bool) -> impl IntoElement {
         .w(px(40.))
         .h(px(22.))
         .rounded_full()
-        .bg(rgb(if on { 0x279968 } else { 0xd0d0d6 }))
+        .bg(rgb(if on { 0x96deda } else { 0xd0d0d6 }))
         .flex()
         .items_center()
         .child(
@@ -255,7 +255,7 @@ impl NiuDrop {
             .h_full()
             .min_w_0()
             .window_control_area(WindowControlArea::Drag)
-            .child(div().flex_none().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x00aeec)))
+            .child(div().flex_none().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x96deda)))
             .child(
                 div()
                     .min_w_0()
