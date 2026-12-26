@@ -19,11 +19,14 @@ pub(crate) use icons::*;
 use ipc::{spawn_worker, worker_exe};
 use ui::*;
 use input::Edit;
-pub(crate) use updater::{fetch_latest_update, send_update_event, spawn_update_check, version_gt};
+pub(crate) use updater::{
+    fetch_latest_update, send_update_event, spawn_update_check, update_info_from_event, version_gt,
+    UpdateInfo,
+};
 
 use gpui::prelude::*;
 use gpui::{
-    div, img, px, rgba, rgb, size, App,
+    div, img, linear_color_stop, linear_gradient, px, rgba, rgb, size, App,
     Bounds, Context, ExternalPaths, FontWeight, Image, ImageFormat, Render,
     Window, WindowBounds, WindowKind, WindowOptions,
 };
@@ -482,6 +485,22 @@ fn pick_folder_async(owner: isize, tx: Sender<(u8, Value)>) {
 #[cfg(not(windows))]
 fn pick_folder_async(_owner: isize, _tx: Sender<(u8, Value)>) {}
 
+/// 一键更新的界面状态
+#[derive(Default)]
+struct UpdateUi {
+    /// 0 空闲 / 1 下载中 / 2 已下载待安装 / 3 安装中
+    stage: u8,
+    percent: u8,
+    done: u64,
+    total: u64,
+    /// 已下载并通过校验的安装包
+    setup: Option<PathBuf>,
+    /// 下载取消标志，交给下载线程轮询
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// 失败/取消等提示，显示在关于页更新卡片里
+    msg: String,
+}
+
 struct NiuDrop {
     page: Page,
     settings: Settings,
@@ -539,8 +558,10 @@ struct NiuDrop {
     mi_qr: Option<std::sync::Arc<Image>>,
     mi_error: String,
     saved_at: Option<std::time::Instant>,
-    /// 新版本提示（tag、发布页链接、是否预览版）
-    update_info: Option<(String, String, bool)>,
+    /// 新版本提示（版本、发布页、是否预览版、可选直链）
+    update_info: Option<UpdateInfo>,
+    /// 一键更新（下载安装包 → 校验 → 静默安装）的状态
+    upd: UpdateUi,
     update_dismissed: bool,
     activation_sub: Option<gpui::Subscription>,
     /// 最近一次发送任务（proto、peer_id、未完成 files），用于失败后自动重试与多文件续传
@@ -1148,6 +1169,64 @@ impl NiuDrop {
         true
     }
 
+    /// 点击“更新”：有直链就后台下载安装包，没有直链则退回浏览器手动下载
+    fn start_update_download(&mut self, cx: &mut Context<Self>) {
+        let Some(info) = self.update_info.clone() else {
+            return;
+        };
+        if self.upd.stage == 1 || self.upd.stage == 3 {
+            return;
+        }
+        let Some(target) = info.download.clone() else {
+            open_url(&info.page);
+            return;
+        };
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.upd = UpdateUi {
+            stage: 1,
+            percent: 0,
+            done: 0,
+            total: target.size,
+            setup: None,
+            cancel: Some(cancel.clone()),
+            msg: "正在下载安装包…".into(),
+        };
+        self.about_update_msg.clear();
+        crate::updater::spawn_download(info.tag.clone(), target, self.tx.clone(), cancel);
+        cx.notify();
+    }
+
+    /// 取消进行中的下载
+    fn cancel_update_download(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.upd.cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.upd.msg = "正在取消…".into();
+        cx.notify();
+    }
+
+    /// 用已校验的安装包静默升级（会弹一次管理员授权）
+    fn install_downloaded(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.upd.setup.clone() else {
+            return;
+        };
+        if self.upd.stage == 3 {
+            return;
+        }
+        self.upd.stage = 3;
+        self.upd.msg = "正在请求安装，请在系统提示中允许…".into();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || match crate::updater::run_installer(&setup) {
+            Ok(()) => {
+                let _ = tx.send((0, json!({"event": "update_installing"})));
+            }
+            Err(msg) => {
+                let _ = tx.send((0, json!({"event": "update_failed", "msg": msg})));
+            }
+        });
+        cx.notify();
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) {
         // 拖动/缩放停止约 350ms 后再写 settings.json，避免移动过程中频繁落盘
         if self
@@ -1220,19 +1299,60 @@ impl NiuDrop {
                     }
                 }
                 "update" => {
-                    if self.settings.auto_update {
-                        let tag = v["tag"].as_str().unwrap_or_default().to_string();
-                        let url = v["url"]
-                            .as_str()
-                            .unwrap_or(LANZOU_URL)
-                            .to_string();
-                        let pre = v["prerelease"].as_bool().unwrap_or(false);
-                        if !tag.is_empty() {
-                            self.update_info = Some((tag.clone(), url, pre));
+                    let manual = v["manual"].as_bool().unwrap_or(false);
+                    if self.settings.auto_update || manual {
+                        if let Some(info) = update_info_from_event(&v) {
+                            self.update_info = Some(info.clone());
                             self.update_dismissed = false;
-                            tray::set_update_available(Some(&tag));
+                            self.upd = UpdateUi::default();
+                            tray::set_update_available(Some(&info.tag));
                         }
                     }
+                }
+                "update_progress" => {
+                    self.upd.stage = 1;
+                    self.upd.percent = v["percent"].as_u64().unwrap_or(0).min(100) as u8;
+                    self.upd.done = v["done"].as_u64().unwrap_or(0);
+                    self.upd.total = v["total"].as_u64().unwrap_or(0);
+                }
+                "update_downloaded" => {
+                    let path = v["path"].as_str().unwrap_or_default();
+                    if path.is_empty() {
+                        self.upd = UpdateUi::default();
+                        self.upd.msg = "安装包路径异常，请重试".into();
+                    } else {
+                        self.upd.stage = 2;
+                        self.upd.percent = 100;
+                        self.upd.setup = Some(PathBuf::from(path));
+                        self.upd.cancel = None;
+                        self.upd.msg = "安装包已下载并校验通过，正在安装…".into();
+                        self.install_downloaded(cx);
+                    }
+                }
+                "update_failed" => {
+                    let msg = v["msg"].as_str().unwrap_or("更新失败").to_string();
+                    let keep = self.upd.setup.is_some();
+                    self.upd.stage = if keep { 2 } else { 0 };
+                    self.upd.cancel = None;
+                    self.upd.msg = msg;
+                }
+                "update_canceled" => {
+                    self.upd = UpdateUi::default();
+                    self.upd.msg = "已取消更新".into();
+                    self.about_update_msg = "已取消更新".into();
+                }
+                "update_installing" => {
+                    self.upd.stage = 3;
+                    self.upd.msg = "正在安装新版本，程序即将退出…".into();
+                    cx.notify();
+                    // 安装器已在跑：退出自身，稍后由安装器按 --launch 拉起新版本
+                    cx.spawn(async move |_weak, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(600))
+                            .await;
+                        crate::tray::quit();
+                    })
+                    .detach();
                 }
                 "peer_gone" => {
                     let id = v["id"].as_str().unwrap_or_default();
@@ -1948,13 +2068,22 @@ fn main() {
         std::thread::spawn(move || {
             if std::env::var_os("NIUDROP_UPDATE_DEMO").is_some() {
                 std::thread::sleep(Duration::from_millis(700));
-                send_update_event(&tx_upd, "v0.2.0".into(), LANZOU_URL.into(), true);
+                send_update_event(
+                    &tx_upd,
+                    &UpdateInfo {
+                        tag: "v0.2.0".into(),
+                        page: LANZOU_URL.into(),
+                        prerelease: true,
+                        download: None,
+                    },
+                    true,
+                );
                 return;
             }
             // 启动 10 秒后再检测新版本，避免和启动流程抢资源
             std::thread::sleep(Duration::from_secs(10));
-            if let Ok(Some((tag, url, pre))) = fetch_latest_update() {
-                send_update_event(&tx_upd, tag, url, pre);
+            if let Ok(Some(info)) = fetch_latest_update() {
+                send_update_event(&tx_upd, &info, false);
             }
         });
     }
@@ -2049,6 +2178,7 @@ fn main() {
                         mi_error: String::new(),
                         saved_at: None,
                         update_info: None,
+                        upd: UpdateUi::default(),
                         update_dismissed: false,
                         activation_sub: None,
                         last_send: None,
