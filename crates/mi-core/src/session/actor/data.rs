@@ -49,6 +49,34 @@ pub(super) fn is_valid_plaintext_peer_port_response(
         )
 }
 
+/// Some HyperOS models (e.g. REDMI K90 / K90 Ultra) send inbound SDK control
+/// `PeerPortRequest` frames with header `encrypted=false` after account
+/// authentication completed. Allow that exact control frame ONLY when
+/// authenticated, inbound, not `NETWORKING`/`CAMERA_METADATA`, carrying a
+/// 32-byte key, and matching `expected_full` (or 0). A plaintext repeat request
+/// must never replace the authenticated `trans_key`.
+pub(super) fn is_valid_plaintext_peer_port_request(
+    frame: &DataFrame,
+    auth_complete: bool,
+    outgoing: bool,
+    service: &str,
+    expected_full: u32,
+) -> bool {
+    !frame.encrypted
+        && frame.kind == DataKind::Sdk
+        && auth_complete
+        && !outgoing
+        && service != NETWORKING
+        && service != crate::protocol::service::CAMERA_METADATA
+        && matches!(
+            ChannelControl::decode(frame.payload.as_slice()),
+            Ok(ChannelControl {
+                body: ChannelBody::PeerPortRequest { full, key, .. },
+                ..
+            }) if key.len() == 32 && (full == 0 || full == expected_full as u64)
+        )
+}
+
 impl PhysicalActor {
     pub(super) async fn receive_data(&mut self, frame: DataFrame, physical_id: u8) -> Result<()> {
         tracing::debug!(
@@ -131,6 +159,22 @@ impl PhysicalActor {
                     candidate.sdk_id
                 );
                 frame.payload.clone()
+            } else if is_valid_plaintext_peer_port_request(
+                &frame,
+                candidate.auth.complete(),
+                candidate.outgoing,
+                &candidate.service,
+                full,
+            ) {
+                tracing::debug!(
+                    target: "session",
+                    "[session] accepted plaintext PeerPortRequest slot={} full={} service={} reusing_port={}",
+                    frame.slot,
+                    full,
+                    candidate.service,
+                    candidate.sdk_port.is_some()
+                );
+                frame.payload.clone()
             } else {
                 tracing::warn!(
                     target: "session",
@@ -162,7 +206,10 @@ impl PhysicalActor {
         let Some(mut c) = self.connections.remove(&full) else {
             return Ok(());
         };
-        let result = self.dispatch_data(&mut c, full, physical_id, &clear).await;
+        let from_encrypted_frame = frame.encrypted;
+        let result = self
+            .dispatch_data(&mut c, full, physical_id, &clear, from_encrypted_frame)
+            .await;
         self.connections.insert(full, c);
         result
     }
@@ -173,6 +220,7 @@ impl PhysicalActor {
         full: u32,
         physical_id: u8,
         clear: &[u8],
+        from_encrypted_frame: bool,
     ) -> Result<()> {
         if c.physical != physical_id {
             tracing::warn!(
@@ -283,7 +331,8 @@ impl PhysicalActor {
                 data: payload.body,
             });
         } else if c.service == crate::protocol::service::CAMERA_METADATA {
-            self.receive_hardware_service(c, clear).await;
+            self.receive_hardware_service(c, clear, from_encrypted_frame)
+                .await;
         } else {
             let control = match ChannelControl::decode(clear) {
                 Ok(control) => control,
@@ -347,7 +396,10 @@ impl PhysicalActor {
                     }
                 }
                 ChannelBody::PeerPortRequest { id, key, .. } if !c.outgoing => {
-                    if let Err(error) = self.respond_peer_port(c, id, &key).await {
+                    if let Err(error) = self
+                        .respond_peer_port(c, id, &key, from_encrypted_frame)
+                        .await
+                    {
                         tracing::warn!(
                             target: "session",
                             "[session] respond_peer_port failed full={full} service={}: {error:#}",
@@ -363,7 +415,12 @@ impl PhysicalActor {
     /// Minimal PC-side hardware metadata responder so the phone keeps this peer
     /// online. The PC exposes no distributable hardware, so the response carries
     /// an empty list.
-    async fn receive_hardware_service(&mut self, c: &mut LogicalConnection, data: &[u8]) {
+    async fn receive_hardware_service(
+        &mut self,
+        c: &mut LogicalConnection,
+        data: &[u8],
+        from_encrypted_frame: bool,
+    ) {
         tracing::debug!(
             target: "session",
             "[session] hardware-service bytes={}",
@@ -372,7 +429,10 @@ impl PhysicalActor {
         if let Ok(control) = ChannelControl::decode(data) {
             match control.body {
                 ChannelBody::PeerPortRequest { id, key, .. } if !c.outgoing => {
-                    if let Err(error) = self.respond_peer_port(c, id, &key).await {
+                    if let Err(error) = self
+                        .respond_peer_port(c, id, &key, from_encrypted_frame)
+                        .await
+                    {
                         tracing::warn!(
                             target: "session",
                             "[session] hardware-service respond_peer_port failed: {error:#}"
@@ -469,7 +529,10 @@ impl PhysicalActor {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_valid_plaintext_peer_port_response, should_accept_data_frame};
+    use super::{
+        is_valid_plaintext_peer_port_request, is_valid_plaintext_peer_port_response,
+        should_accept_data_frame,
+    };
     use crate::protocol::messages::{
         data::{DataFrame, DataKind},
         sdk::ChannelControl,
@@ -564,6 +627,102 @@ mod tests {
             true,
             "com.miui.mishare.connectivity:miLyraShareTransfer",
             1234,
+        ));
+    }
+
+    #[test]
+    fn allows_only_matching_plaintext_peer_port_request_after_auth() {
+        let service = "com.miui.mishare.connectivity:miLyraShareTransfer";
+        let ok_payload = ChannelControl::peer_port_request(1234, 0x5678, vec![1; 32]).encode();
+        let short_key =
+            ChannelControl::peer_port_request(1234, 0x5678, vec![1; 16]).encode();
+        let resp_payload =
+            ChannelControl::peer_port_response(1234, 5678, 59593).encode();
+        let ok_frame = sdk_frame(false, DataKind::Sdk, ok_payload);
+        let short_key_frame = sdk_frame(false, DataKind::Sdk, short_key);
+        let resp_frame = sdk_frame(false, DataKind::Sdk, resp_payload);
+        let net_frame = sdk_frame(false, DataKind::Networking, ChannelControl::peer_port_request(
+            1234,
+            0x5678,
+            vec![1; 32],
+        )
+        .encode());
+        assert!(is_valid_plaintext_peer_port_request(
+            &ok_frame,
+            true,
+            false,
+            service,
+            0x5678,
+        ));
+        // full == 0 wildcard is accepted.
+        assert!(is_valid_plaintext_peer_port_request(
+            &sdk_frame(
+                false,
+                DataKind::Sdk,
+                ChannelControl::peer_port_request(1234, 0, vec![1; 32]).encode(),
+            ),
+            true,
+            false,
+            service,
+            0x5678,
+        ));
+        // Wrong full
+        assert!(!is_valid_plaintext_peer_port_request(
+            &ok_frame,
+            true,
+            false,
+            service,
+            0x9999,
+        ));
+        // Pre-auth, outgoing (response path), wrong kind, wrong service, short key, non-request body
+        assert!(!is_valid_plaintext_peer_port_request(
+            &ok_frame,
+            false,
+            false,
+            service,
+            0x5678,
+        ));
+        assert!(!is_valid_plaintext_peer_port_request(
+            &ok_frame,
+            true,
+            true,
+            service,
+            0x5678,
+        ));
+        assert!(!is_valid_plaintext_peer_port_request(
+            &net_frame,
+            true,
+            false,
+            service,
+            0x5678,
+        ));
+        assert!(!is_valid_plaintext_peer_port_request(
+            &ok_frame,
+            true,
+            false,
+            super::NETWORKING,
+            0x5678,
+        ));
+        assert!(!is_valid_plaintext_peer_port_request(
+            &ok_frame,
+            true,
+            false,
+            crate::protocol::service::CAMERA_METADATA,
+            0x5678,
+        ));
+        assert!(!is_valid_plaintext_peer_port_request(
+            &short_key_frame,
+            true,
+            false,
+            service,
+            0x5678,
+        ));
+        assert!(!is_valid_plaintext_peer_port_request(
+            &resp_frame,
+            true,
+            false,
+            service,
+            0x5678,
         ));
     }
 }

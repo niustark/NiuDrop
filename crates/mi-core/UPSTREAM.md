@@ -17,10 +17,13 @@
 4. **明确不要直接搬入的上游能力**（会改变网络主路径或扩大范围）：`p2p_win` / Wi-Fi Direct 升级、完整 BLE GATT 连接栈、跨设备剪贴板同步、PC 传 PC、系统代理、自动更新器等。
 5. **合并前检查**：至少回归验证电脑→手机、手机→电脑、大文件、取消/重试、HyperOS 2 真机互传；不能通过就不合并。
 
+## 已按需合并的上游修复
+
+- 主机入站明文 `PeerPortRequest` 放行 + 重复请求密钥同步竞态修复（源自上游 v2.4.3；`session/actor/data.rs`、`logical.rs`、`channel.rs`、`sdk.rs`）
+- 接收端大文件稳定性修复：空闲 lane 首字节不再套 60 秒超时、lane 等待放宽至 135 秒、磁盘预检去掉单文件最大文件预留、已发布文件不因尾块错误回删、发布前按 manifest 做 SHA-256 校验（源自上游 v2.4.3～v2.5.0；`features/mishare/receive.rs`）
+
 ## 后续可单独评估的上游修复（仅候选，未自动合并）
 
-- 大文件接收时空闲通道 60 秒读超时误中断的问题（`features/mishare/receive.rs`）
-- 接收文件发布前的 SHA-256 校验
 - 发送端 `ChannelCloseGuard` / 数据 socket 异常清理
 - `net_bypass::interface_index_for_ipv4` 缓冲区不足重试
 - 账号登录/账号目录事务与并发安全修复（`identity/account.rs`）

@@ -526,10 +526,15 @@ async fn receive_express_task(
         }
     }
     fs::create_dir_all(destination).await?;
-    let largest_file = offer_files.iter().map(|f| f.size).max().unwrap_or(0);
-    // Reserve full single-file headroom for the `create_new` copy fallback when hard_link fails,
-    // acquired strictly after user confirmation so unaccepted offers never block other transfers.
-    let effective_reserve = DISK_SPACE_RESERVE_BYTES.saturating_add(largest_file);
+    // First admission only requires `total + DISK_SPACE_RESERVE_BYTES`: do not also
+    // reserve the largest file up front, or a single-file transfer would need ~2x its
+    // size in free space even though the normal `hard_link` finalize needs no extra
+    // copy. If `hard_link` actually fails, `finalize_received_file` re-checks the
+    // single file's remaining space before the `create_new` copy fallback (see
+    // `ensure_copy_fallback_space`) and fails with a clear disk-space error there.
+    // The reservation counter still tracks exactly `total` per transfer (released on
+    // drop), so concurrent-transfer accounting is unchanged. Acquired strictly after
+    // user confirmation so unaccepted offers never block other transfers.
     let dest_for_space = destination.to_path_buf();
     let space_check = tokio::task::spawn_blocking(move || available_disk_space(&dest_for_space))
         .await
@@ -543,7 +548,7 @@ async fn receive_express_task(
             &RESERVED_DISK_BYTES,
             total,
             free,
-            effective_reserve,
+            DISK_SPACE_RESERVE_BYTES,
         )?),
         None => None,
     };
@@ -654,12 +659,43 @@ async fn receive_express_task(
             }
             receiver.file.sync_all().await?;
             drop(receiver);
-            let path = finalize_received_file(&directory, &temporary, &filename).await?;
-            control.end_receive(id).await?;
-            Ok::<PathBuf, anyhow::Error>(path)
+            // Verify manifest SHA-256 before publishing when provided (M-15).
+            if !info.hash.trim().is_empty() {
+                let expected = info.hash.trim().to_ascii_lowercase();
+                let check_path = temporary.clone();
+                let actual = tokio::task::spawn_blocking(move || -> Result<String> {
+                    use sha2::{Digest, Sha256};
+                    use std::io::Read as _;
+                    let mut file = std::fs::File::open(&check_path)?;
+                    let mut hasher = Sha256::new();
+                    let mut buf = vec![0u8; 64 * 1024];
+                    loop {
+                        let n = file.read(&mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        hasher.update(&buf[..n]);
+                    }
+                    Ok(hex::encode(hasher.finalize()))
+                })
+                .await
+                .context("SHA-256 verification task panicked")??;
+                ensure!(
+                    actual == expected,
+                    "received file SHA-256 mismatch for {}: expected {expected}, got {actual}",
+                    info.name
+                );
+            }
+            Ok::<(), anyhow::Error>(())
         }
         .await;
-        let path = match result {
+        if let Err(error) = result {
+            let _ = fs::remove_file(&temporary).await;
+            return Err(error);
+        }
+        // Once finalized to its destination path, the file is published and
+        // must NEVER be deleted on subsequent protocol/trailing-chunk errors.
+        let path = match finalize_received_file(&directory, &temporary, &filename).await {
             Ok(path) => path,
             Err(error) => {
                 let _ = fs::remove_file(&temporary).await;
@@ -672,21 +708,9 @@ async fn receive_express_task(
         };
         context.emit(TransferEvent::FileComplete(file.clone()));
         files.push(file);
+        control.end_receive(id).await?;
     }
-    while let Ok(leftover) = lanes.chunks.try_recv() {
-        match leftover {
-            Ok(chunk) if !chunk.data.is_empty() => {
-                for saved in &files {
-                    let _ = fs::remove_file(&saved.path).await;
-                }
-                bail!("unexpected trailing MiExpress file data after transfer EOF");
-            }
-            Ok(_) => {}
-            Err(err) => {
-                tracing::debug!("[mishare receive] trailing lane error after EOF: {err:#}");
-            }
-        }
-    }
+    check_trailing_lane_chunks(&mut lanes.chunks)?;
     control.wait_message(TAG_COMPLETE, context).await?;
     control
         .send_bytes(&mishare::complete_response(request_id))
@@ -705,6 +729,28 @@ async fn receive_express_task(
         files,
         bytes: transferred,
     })
+}
+
+/// Inspects any queued lane chunks after all manifest files have completed.
+/// Returns an error if unexpected non-empty trailing data was received, while
+/// strictly preserving all already-published files on disk.
+fn check_trailing_lane_chunks(chunks: &mut mpsc::Receiver<Result<FileChunk>>) -> Result<()> {
+    while let Ok(leftover) = chunks.try_recv() {
+        match leftover {
+            Ok(chunk) if !chunk.data.is_empty() => {
+                tracing::warn!(
+                    "[mishare receive] unexpected trailing MiExpress file data ({} bytes) after transfer EOF; keeping already-saved files",
+                    chunk.data.len()
+                );
+                bail!("unexpected trailing MiExpress file data after transfer EOF");
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::debug!("[mishare receive] trailing lane error after EOF: {err:#}");
+            }
+        }
+    }
+    Ok(())
 }
 
 struct FileReceiver {
@@ -913,8 +959,11 @@ async fn read_lane(
 ) -> Result<()> {
     // Wait until the user confirms and `TAG_REQUEST` is accepted before starting the 60s
     // per-read idle timeout so a slow confirmation dialog never kills connected TCP lanes.
+    // The wait must cover the whole pre-transfer window: offer preparation up to 60s
+    // plus the user confirmation dialog up to 60s, plus 15s of slack = 135s. A shorter
+    // wait (previously 75s) could close the lane before a user who confirms late.
     if !*transfer_active.borrow() {
-        match timeout(Duration::from_secs(75), transfer_active.changed()).await {
+        match timeout(Duration::from_secs(135), transfer_active.changed()).await {
             Ok(Ok(())) if *transfer_active.borrow() => {}
             _ => return Ok(()),
         }
@@ -922,11 +971,13 @@ async fn read_lane(
     let cipher = express::new_cipher(key)?;
     let mut header = [0u8; 10];
     let mut nonce_tag = [0u8; 28];
-    while timeout(REPLY_TIMEOUT, stream.read(&mut header[..1]))
-        .await
-        .context("timed out reading MiExpress TCP lane header")??
-        != 0
-    {
+    // Do NOT apply `REPLY_TIMEOUT` while waiting for the first byte of the next
+    // frame on an idle lane (DS-M3): in `StreamMode::Ordered` or when the sender
+    // uses only a subset of the 8 TCP lanes, idle lanes remain silent for >60s
+    // during large transfers while `receive_express_task` enforces global idle
+    // and low-rate stall timeouts across all lanes. Once the first byte arrives,
+    // keep `REPLY_TIMEOUT` on the rest of the frame to catch mid-frame stalls.
+    while stream.read(&mut header[..1]).await? != 0 {
         timeout(REPLY_TIMEOUT, stream.read_exact(&mut header[1..]))
             .await
             .context("timed out reading MiExpress TCP lane header")??;
@@ -1163,5 +1214,28 @@ mod tests {
     fn available_disk_space_reports_positive_bytes() {
         let free = available_disk_space(&std::env::temp_dir()).expect("disk free bytes");
         assert!(free > 0);
+    }
+
+    #[tokio::test]
+    async fn trailing_lane_chunks_keep_published_files() {
+        let dir = std::env::temp_dir().join(format!("niudrop-preserve-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).await.unwrap();
+        let tmp = dir.join(format!(".{}.partial", Uuid::new_v4()));
+        std::fs::write(&tmp, b"published-ok").unwrap();
+        let published = finalize_received_file(&dir, &tmp, "kept.txt").await.unwrap();
+
+        let (tx, mut rx) = mpsc::channel(4);
+        tx.send(Ok(FileChunk {
+            id: 1,
+            offset: 0,
+            data: vec![0xAA, 0xBB],
+        }))
+        .await
+        .unwrap();
+        assert!(check_trailing_lane_chunks(&mut rx).is_err());
+        assert_eq!(std::fs::read(&published).unwrap(), b"published-ok");
+        assert!(!tmp.exists());
+
+        let _ = fs::remove_dir_all(&dir).await;
     }
 }
