@@ -263,7 +263,7 @@ impl NiuDrop {
             .h_full()
             .min_w_0()
             .window_control_area(WindowControlArea::Drag)
-            .child(div().flex_none().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x96deda)))
+            .child(div().flex_none().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(0x5ed6a6)))
             .child(
                 div()
                     .min_w_0()
