@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 # 主程序与安装器：Apache-2.0；XiaoMiShare（MIT）；HuaweiShare/OPPOshare（GPL-3.0-only）为独立进程。
 # 完整声明见 licenses/THIRD-PARTY-NOTICES.txt。
@@ -62,7 +62,7 @@ windows-sys = { version = "0.59", features = [
 
 [package]
 name = "niudrop"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 license = "Apache-2.0"
 

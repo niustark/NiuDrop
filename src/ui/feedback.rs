@@ -324,13 +324,13 @@ impl NiuDrop {
         let close_btn = div()
             .id("fb-close")
             .cursor_pointer()
-            .w(px(28.))
-            .h(px(28.))
-            .rounded(px(8.))
+            .w(px(32.))
+            .h(px(32.))
+            .rounded(px(9.))
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(15.))
+            .text_size(px(17.))
             .text_color(rgb(MUTED))
             .hover(|d| d.bg(rgb(0xf0f0f2)))
             .child("×")
@@ -351,7 +351,7 @@ impl NiuDrop {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(FG))
                     .child(match view {
@@ -363,15 +363,15 @@ impl NiuDrop {
             .child(close_btn);
 
         let mut card = div()
-            .w(px(432.))
-            .max_h(px(664.))
-            .rounded(px(14.))
+            .w(px(560.))
+            .max_h(px(680.))
+            .rounded(px(16.))
             .bg(rgb(WHITE))
-            .px(px(18.))
-            .py(px(16.))
+            .px(px(22.))
+            .py(px(18.))
             .flex()
             .flex_col()
-            .gap(px(10.));
+            .gap(px(12.));
 
         if view == 1 {
             let cat_now = self.fb_category.clone();
@@ -413,15 +413,15 @@ impl NiuDrop {
                     div()
                         .id(("fb-cat", idx))
                         .cursor_pointer()
-                        .h(px(28.))
-                        .px(px(10.))
-                        .rounded(px(8.))
+                        .h(px(30.))
+                        .px(px(12.))
+                        .rounded(px(9.))
                         .border_1()
                         .border_color(rgb(if active { 0x5ed6a6 } else { 0xdedee3 }))
                         .bg(rgb(if active { 0xeaf6f0 } else { WHITE }))
                         .flex()
                         .items_center()
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .text_color(rgb(if active { 0x2f8f6b } else { 0x3a3a40 }))
                         .child(*label)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -451,19 +451,19 @@ impl NiuDrop {
                 }
                 shot_row = shot_row.child(
                     div()
-                        .h(px(26.))
-                        .px(px(8.))
-                        .rounded(px(6.))
+                        .h(px(30.))
+                        .px(px(10.))
+                        .rounded(px(7.))
                         .bg(rgb(0xf1f1f5))
                         .flex()
                         .items_center()
-                        .gap(px(4.))
-                        .child(div().text_size(px(11.)).text_color(rgb(0x3a3a40)).child(name))
+                        .gap(px(5.))
+                        .child(div().text_size(px(12.)).text_color(rgb(0x3a3a40)).child(name))
                         .child(
                             div()
                                 .id(("fb-img-x", idx))
                                 .cursor_pointer()
-                                .text_size(px(13.))
+                                .text_size(px(14.))
                                 .text_color(rgb(MUTED))
                                 .child("×")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -485,7 +485,7 @@ impl NiuDrop {
                 .child(header)
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(13.5))
                         .text_color(rgb(MUTED))
                         .child("发现问题可以在下面描述，内容会提交到 NiuDrop 反馈服务，只有开发者能看到。"),
                 )
@@ -493,8 +493,8 @@ impl NiuDrop {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
-                        .child(div().text_size(px(12.5)).text_color(rgb(0x3a3a40)).child("分类"))
+                        .gap(px(5.))
+                        .child(div().text_size(px(13.5)).text_color(rgb(0x3a3a40)).child("分类"))
                         .child(cat_row),
                 )
                 .child(
@@ -504,14 +504,14 @@ impl NiuDrop {
                         .gap(px(4.))
                         .child(
                             div()
-                                .text_size(px(12.5))
-                                .text_color(rgb(0x3a3a40))
-                                .child("问题描述"),
+                            .text_size(px(13.5))
+                            .text_color(rgb(0x3a3a40))
+                            .child("问题描述"),
                         )
                         .child(div().w_full().child(self.fb_desc_edit.clone()))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(rgb(MUTED))
                                 .child("例如：哪台手机、做了什么操作、出现了什么提示或现象"),
                         ),
@@ -530,7 +530,7 @@ impl NiuDrop {
                                 .flex_grow(1.)
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.5))
                                         .text_color(rgb(0x3a3a40))
                                         .child("截图（可选，最多 3 张）"),
                                 )
@@ -538,19 +538,19 @@ impl NiuDrop {
                         )
                         .child(
                             div()
-                                .w(px(176.))
+                                .w(px(190.))
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.5))
                                         .text_color(rgb(0x3a3a40))
                                         .child("联系方式（可选）"),
                                 )
                                 .child(
                                     div()
-                                        .h(px(30.))
+                                        .h(px(34.))
                                         .w_full()
                                         .child(self.fb_contact_edit.clone()),
                                 ),
@@ -575,7 +575,7 @@ impl NiuDrop {
                         .child(
                             div()
                                 .flex_grow(1.)
-                                .text_size(px(11.5))
+                                .text_size(px(12.5))
                                 .text_color(rgb(0x5a5a62))
                                 .child("附带运行环境诊断（版本号、系统版本；不含设备名和 IP）"),
                         ),
@@ -586,9 +586,9 @@ impl NiuDrop {
                         .w_full()
                         .rounded(px(8.))
                         .bg(rgb(0xf7f7f9))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .text_size(px(10.5))
+                        .px(px(12.))
+                        .py(px(7.))
+                        .text_size(px(11.5))
                         .text_color(rgb(MUTED))
                         .child(diag_desc.replace('\n', " · ")),
                 );
@@ -597,9 +597,9 @@ impl NiuDrop {
                 .id("fb-preview-toggle")
                 .cursor_pointer()
                 .w_full()
-                .h(px(32.))
-                .px(px(10.))
-                .rounded(px(8.))
+                .h(px(36.))
+                .px(px(12.))
+                .rounded(px(9.))
                 .border_1()
                 .border_color(rgb(if preview_open { 0xcfe6da } else { 0xe3e3e8 }))
                 .bg(rgb(if preview_open { 0xf0f8f4 } else { 0xf7f7f9 }))
@@ -607,18 +607,18 @@ impl NiuDrop {
                 .flex_row()
                 .items_center()
                 .gap(px(8.))
-                .child(nav_svg(SVG_EYE, 15., 0x5a5a62))
+                .child(nav_svg(SVG_EYE, 17., 0x5a5a62))
                 .child(
                     div()
                         .flex_grow(1.)
-                        .text_size(px(12.))
+                        .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(0x3a3a40))
                         .child("查看要发送的内容"),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(rgb(MUTED))
                         .child(if preview_open { "收起" } else { "展开" }),
                 )
@@ -641,19 +641,19 @@ impl NiuDrop {
                             div()
                                 .id("fb-preview-body")
                                 .w_full()
-                                .max_h(px(130.))
+                                .max_h(px(150.))
                                 .overflow_y_scroll()
-                                .rounded(px(8.))
+                                .rounded(px(9.))
                                 .border_1()
                                 .border_color(rgb(0xe7e7ec))
                                 .bg(rgb(0xf7f7f9))
-                                .px(px(10.))
-                                .py(px(8.))
+                                .px(px(12.))
+                                .py(px(9.))
                                 .child(
                                     div()
                                         .w_full()
-                                        .text_size(px(10.5))
-                                        .line_height(px(16.))
+                                        .text_size(px(11.5))
+                                        .line_height(px(18.))
                                         .text_color(rgb(0x4a4a52))
                                         .whitespace_normal()
                                         .child(preview_text),
@@ -682,7 +682,7 @@ impl NiuDrop {
                         div()
                             .id("fb-open-list")
                             .cursor_pointer()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
                             .text_color(rgb(0x1a73e8))
                             .child("查看我的反馈")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -699,14 +699,14 @@ impl NiuDrop {
                                 div()
                                     .id("fb-cancel")
                                     .cursor_pointer()
-                                    .h(px(32.))
-                                    .px(px(12.))
-                                    .rounded(px(8.))
+                                    .h(px(36.))
+                                    .px(px(14.))
+                                    .rounded(px(9.))
                                     .border_1()
                                     .border_color(rgb(0xdedee3))
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.5))
                                     .text_color(rgb(0x3a3a40))
                                     .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -721,13 +721,13 @@ impl NiuDrop {
                                 div()
                                     .id("fb-submit")
                                     .cursor_pointer()
-                                    .h(px(32.))
-                                    .px(px(16.))
-                                    .rounded(px(8.))
+                                    .h(px(36.))
+                                    .px(px(18.))
+                                    .rounded(px(9.))
                                     .bg(rgb(if busy { 0x9a9aa2 } else { CHARCOAL }))
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.5))
                                     .text_color(rgb(WHITE))
                                     .child(if busy { "提交中…" } else { "提交反馈" })
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -786,14 +786,14 @@ impl NiuDrop {
                     let mut row = div()
                         .id(("fb-item", rec.created_at.unsigned_abs() as usize))
                         .w_full()
-                        .rounded(px(10.))
+                        .rounded(px(11.))
                         .border_1()
                         .border_color(rgb(0xe5e5ea))
-                        .px(px(12.))
-                        .py(px(10.))
+                        .px(px(14.))
+                        .py(px(12.))
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap(px(5.))
                         .child(
                             div()
                                 .flex()
@@ -802,7 +802,7 @@ impl NiuDrop {
                                 .gap(px(8.))
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(FG))
                                         .child(match rec.id {
@@ -826,7 +826,7 @@ impl NiuDrop {
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(px(13.))
                                 .text_color(rgb(0x5a5a62))
                                 .overflow_hidden()
                                 .truncate()
@@ -935,8 +935,8 @@ impl NiuDrop {
                             .flex_row()
                             .items_center()
                             .gap(px(8.))
-                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(title))
-                            .child(div().text_size(px(11.5)).text_color(rgb(MUTED)).child(status)),
+                            .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(title))
+                            .child(div().text_size(px(12.5)).text_color(rgb(MUTED)).child(status)),
                     )
                     .child(timeline)
                     .child(
@@ -944,9 +944,9 @@ impl NiuDrop {
                             .w_full()
                             .rounded(px(10.))
                             .bg(rgb(0xf7f7f9))
-                            .px(px(12.))
-                            .py(px(10.))
-                            .text_size(px(12.5))
+                            .px(px(14.))
+                            .py(px(12.))
+                            .text_size(px(13.5))
                             .text_color(rgb(FG))
                             .child(rec.description.clone()),
                     );
@@ -993,9 +993,9 @@ impl NiuDrop {
                                     .w_full()
                                     .rounded(px(8.))
                                     .bg(rgb(if admin { 0xeaf6f0 } else { 0xf1f1f5 }))
-                                    .px(px(10.))
-                                    .py(px(7.))
-                                    .text_size(px(12.5))
+                                    .px(px(12.))
+                                    .py(px(8.))
+                                    .text_size(px(13.))
                                     .text_color(rgb(FG))
                                     .child(rp.body.clone()),
                             ),

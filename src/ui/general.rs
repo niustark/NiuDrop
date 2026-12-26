@@ -23,8 +23,7 @@ impl NiuDrop {
         let edge_now = self.settings.dock_edge.clone();
         let defaults = self.settings.default_devices.clone();
         let folder_display = self.folder_edit.read(cx).text.clone();
-        let sort_on = self.settings.sort_files;
-        let start_with_windows = self.settings.start_with_windows;
+                let start_with_windows = self.settings.start_with_windows;
         let start_hidden = self.settings.start_hidden;
         let close_action = self.settings.close_action.clone();
         let close_open = self.close_menu_open;
@@ -338,10 +337,12 @@ impl NiuDrop {
                                 .flex()
                                 .items_center()
                                 .rounded(px(8.))
-                                .bg(rgb(PRIMARY))
-                                .hover(|s| s.bg(rgb(0x44444c)))
-                                .active(|s| s.bg(rgb(0x1c1c21)))
-                                .text_color(rgb(WHITE))
+                                .border_1()
+                                .border_color(rgb(0xdedee3))
+                                .bg(rgb(WHITE))
+                                .hover(|s| s.bg(rgb(0xf0f0f2)))
+                                .active(|s| s.bg(rgb(0xe2e2e6)))
+                                .text_color(rgb(FG))
                                 .text_size(px(12.5))
                                 .cursor_pointer()
                                 .child("保存")
@@ -431,31 +432,6 @@ impl NiuDrop {
                                 })),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .w_full()
-                        .child(
-                            div()
-                                .flex_grow(1.)
-                                .text_size(px(12.5))
-                                .text_color(rgb(0x3a3a40))
-                                .child("按文件类型分类"),
-                        )
-                        .child(
-                            div()
-                                .id("sw-sort")
-                                .cursor_pointer()
-                                .child(toggle_switch(sort_on))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.settings.sort_files = !this.settings.sort_files;
-                                    save_settings(&this.settings);
-                                    cx.notify();
-                                })),
-                        ),
-                ),
         );
 
         // 本机图标：自动 / 台式机 / 笔记本

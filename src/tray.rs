@@ -421,7 +421,7 @@
     }
 
     /// 把主窗口切到点击位置所在显示器：每块屏幕独立记忆上次的位置与尺寸；
-    /// 目标屏幕没有历史记录时才用默认逻辑尺寸（480×720 按目标屏 DPI 放大）停到右下角。
+    /// 目标屏幕没有历史记录时才用默认逻辑尺寸（720×720 按目标屏 DPI 放大）停到右下角。
     fn move_main_to_monitor(hwnd: HWND, pt: POINT, remember_current: bool) {
         use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
         unsafe {

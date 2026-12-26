@@ -86,7 +86,7 @@ unsafe extern "system" fn main_wnd_proc(
 }
 
 /// 主窗口默认内容尺寸与最小尺寸（逻辑像素）
-pub(crate) const MAIN_W: f32 = 480.0;
+pub(crate) const MAIN_W: f32 = 720.0;
 pub(crate) const MAIN_H: f32 = 720.0;
 pub(crate) const MAIN_MIN_W: f32 = 452.0;
 pub(crate) const MAIN_MIN_H: f32 = 540.0;
@@ -133,6 +133,10 @@ fn screen_layouts_cell() -> &'static std::sync::Mutex<ScreenLayouts> {
                     (num("x"), num("y"), num("cw"), num("ch"))
                 {
                     if cw >= 200 && ch >= 200 && cw <= 4000 && ch <= 4000 {
+                        // 旧版默认逻辑尺寸 480×720 视为「未记忆」：升级后按新默认 720×720 居中打开一次
+                        if cw == 480 && ch == 720 {
+                            continue;
+                        }
                         map.insert(key, ScreenLayout { x, y, cw, ch });
                     }
                 }
@@ -326,7 +330,7 @@ pub(crate) fn clamp_screen_layout(
     layout_outer_rect(hwnd, layout, mon)
 }
 
-/// 目标显示器没有历史记忆时的默认几何：默认逻辑 480×720 按目标屏 DPI 放大并停在工作区右下角。
+/// 目标显示器没有历史记忆时的默认几何：默认逻辑 720×720 按目标屏 DPI 放大并停在工作区右下角。
 #[cfg(windows)]
 pub(crate) fn default_rect_on_monitor(
     hwnd: windows_sys::Win32::Foundation::HWND,
@@ -479,14 +483,13 @@ pub(crate) fn main_start_bounds(saved: Option<[i32; 4]>) -> (f32, f32, f32, f32)
                     layout.ch as f32,
                 );
             }
-            let x = work.right as f32 / scale - 12.0 - MAIN_W;
-            let y = work.bottom as f32 / scale - 12.0 - MAIN_H;
-            return (
-                x.max(work.left as f32 / scale),
-                y.max(work.top as f32 / scale),
-                MAIN_W,
-                MAIN_H,
-            );
+            let work_l = work.left as f32 / scale;
+            let work_t = work.top as f32 / scale;
+            let work_w = (work.right - work.left) as f32 / scale;
+            let work_h = (work.bottom - work.top) as f32 / scale;
+            let x = work_l + ((work_w - MAIN_W) / 2.0).max(0.0);
+            let y = work_t + ((work_h - MAIN_H) / 2.0).max(0.0);
+            return (x, y, MAIN_W, MAIN_H);
         }
     }
     let (x, y) = crate::floatwin::winfloat::initial_main_pos();
@@ -588,7 +591,7 @@ pub(crate) fn window_rect(_window: &Window) -> Option<[i32; 4]> {
     None
 }
 
-/// 启动首帧：优先恢复当前显示器记住的位置与逻辑尺寸；没有记忆时按默认 480×720 停靠。
+/// 启动首帧：优先恢复当前显示器记住的位置与逻辑尺寸；没有记忆时按默认 720×720 居中显示。
 #[cfg(windows)]
 pub(crate) fn restore_initial_main_layout(window: &Window, above_float: bool) {
     use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
@@ -681,9 +684,18 @@ fn dock_edge_inner(window: &Window, above_float: bool, use_default_size: bool) {
     } else {
         0
     };
-    // 按可见客户区对齐原来的右下角/上移位置
-    let mut x = work.right - gap_px - client_w - fl;
-    let mut y = work.bottom - gap_px - client_h - extra_px - ft;
+    // 首次打开（无屏幕记忆）时默认尺寸在工作区水平、垂直居中；其余情况按可见客户区对齐右下角/上移位置
+    let (mut x, mut y) = if use_default_size {
+        (
+            work.left + (work_w - outer_w) / 2,
+            work.top + (work_h - outer_h) / 2,
+        )
+    } else {
+        (
+            work.right - gap_px - client_w - fl,
+            work.bottom - gap_px - client_h - extra_px - ft,
+        )
+    };
     let max_x = (work.right - outer_w).max(work.left);
     let max_y = (work.bottom - outer_h).max(work.top);
     x = x.clamp(work.left, max_x);

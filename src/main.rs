@@ -109,8 +109,6 @@ struct Settings {
     copy_received_text: bool,
     /// 收到文件后：保留文件时间
     keep_file_time: bool,
-    /// 收到文件后：按文件类型分类
-    sort_files: bool,
     /// 发送/接收完成提示音
     sound: bool,
     /// 开机启动
@@ -176,7 +174,6 @@ impl Default for Settings {
             auto_accept: "off".into(),
             copy_received_text: false,
             keep_file_time: false,
-            sort_files: false,
             sound: true,
             start_with_windows: false,
             start_hidden: false,
@@ -1267,14 +1264,18 @@ impl NiuDrop {
                         .map(|i| i.sender.clone())
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or_else(|| "附近设备".into());
-                    let sorted = if self.settings.sort_files {
-                        organize_received(&folder, &names)
-                    } else {
-                        names
-                            .iter()
-                            .map(|n| (n.clone(), std::path::Path::new(&folder).join(n).to_string_lossy().to_string()))
-                            .collect()
-                    };
+                    let sorted: Vec<(String, String)> = names
+                        .iter()
+                        .map(|n| {
+                            (
+                                n.clone(),
+                                std::path::Path::new(&folder)
+                                    .join(n)
+                                    .to_string_lossy()
+                                    .to_string(),
+                            )
+                        })
+                        .collect();
                     for (n, full) in sorted.iter().take(20) {
                         // 自动复制收到的文本：收到纯文本文件时写入剪贴板
                         if self.settings.copy_received_text {
@@ -1772,7 +1773,7 @@ impl NiuDrop {
 
 impl Render for NiuDrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 首帧时窗口已真正创建：恢复当前显示器记住的位置/逻辑尺寸；没有记忆时按默认 480×720 停靠
+        // 首帧时窗口已真正创建：恢复当前显示器记住的位置/逻辑尺寸；没有记忆时按默认 720×720 居中显示
         if !self.docked {
             self.docked = true;
             dock::restore_initial_main_layout(window, self.settings.dock_edge == "bottom");

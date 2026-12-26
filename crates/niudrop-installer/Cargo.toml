@@ -1,6 +1,6 @@
 [package]
 name = "niudrop-installer"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
@@ -19,6 +19,7 @@ path = "src/firewall_main.rs"
 
 [dependencies]
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+serde_json = { workspace = true }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Com",

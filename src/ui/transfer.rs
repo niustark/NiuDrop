@@ -163,7 +163,7 @@ impl NiuDrop {
                     .child(
                         div()
                             .text_size(px(12.))
-                            .text_color(if mi_signed { rgb(0x2f8f6b) } else if mi_logging { rgb(0x2a8a8a) } else { rgb(0x6b6b73) })
+                            .text_color(if mi_signed { rgb(0x00aeec) } else if mi_logging { rgb(0x2a8a8a) } else { rgb(0x6b6b73) })
                             .child(if mi_signed {
                                 format!("已登录 · 小米账号 {mi_account}")
                             } else if mi_logging {

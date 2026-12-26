@@ -94,7 +94,7 @@ pub(crate) fn toggle_switch(on: bool) -> impl IntoElement {
         .w(px(40.))
         .h(px(22.))
         .rounded_full()
-        .bg(rgb(if on { CHARCOAL } else { 0xd0d0d6 }))
+        .bg(rgb(if on { 0x00aeec } else { 0xd0d0d6 }))
         .flex()
         .items_center()
         .child(
@@ -171,91 +171,6 @@ pub(crate) fn xiaomi_account_label() -> String {
     xiaomi_login::account_label()
 }
 
-/// 将收到的文件按扩展名分入常用文件夹。只覆盖 NiuDrop 实际面对的桌面与移动端格式。
-pub(crate) fn received_category(name: &str) -> &'static str {
-    let extension = std::path::Path::new(name)
-        .extension()
-        .and_then(|part| part.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    const TABLE: &[(&[&str], &str)] = &[
-        (&["exe", "msi", "msix", "appx", "apk", "apks", "xapk", "hap", "bat", "cmd"], "程序"),
-        (&["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso"], "压缩包"),
-        (
-            &[
-                "txt", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "md", "rtf", "csv",
-                "tsv", "html", "htm", "epub", "wps", "et", "dps", "odt", "ods", "odp", "vcf",
-                "ics", "log", "json", "xml",
-            ],
-            "文档",
-        ),
-        (&["mp3", "flac", "wav", "aac", "m4a", "opus", "wma", "amr", "ogg"], "音乐"),
-        (
-            &["mp4", "mov", "mkv", "avi", "webm", "m4v", "flv", "wmv", "mpeg", "mpg", "3gp", "ts"],
-            "视频",
-        ),
-        (
-            &[
-                "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "avif", "tiff",
-                "tif", "dng", "svg", "ico", "raw",
-            ],
-            "图片",
-        ),
-    ];
-    for (extensions, folder) in TABLE {
-        if extensions.contains(&extension.as_str()) {
-            return folder;
-        }
-    }
-    "其他"
-}
-
-pub(crate) fn numbered_file_name(name: &str, suffix: &str) -> String {
-    match name.rfind('.') {
-        Some(dot) if dot > 0 => format!("{}{}{}", &name[..dot], suffix, &name[dot..]),
-        _ => format!("{name}{suffix}"),
-    }
-}
-
-/// 把刚收到的文件移动到类型子文件夹，返回 (原文件名, 最终完整路径)
-pub(crate) fn organize_received(folder: &str, names: &[String]) -> Vec<(String, String)> {
-    let root = std::path::Path::new(folder);
-    let mut out = Vec::with_capacity(names.len());
-    for name in names {
-        let src = root.join(name);
-        let fallback = || (name.clone(), src.to_string_lossy().to_string());
-        if !src.is_file() {
-            out.push(fallback());
-            continue;
-        }
-        let cat_dir = root.join(received_category(name));
-        if std::fs::create_dir_all(&cat_dir).is_err() {
-            out.push(fallback());
-            continue;
-        }
-        let mut moved = None;
-        for n in 0..10_000usize {
-            let suffix = if n == 0 {
-                String::new()
-            } else {
-                format!(" ({n})")
-            };
-            let dest = cat_dir.join(numbered_file_name(name, &suffix));
-            if dest.exists() {
-                continue;
-            }
-            if std::fs::rename(&src, &dest).is_ok() {
-                moved = Some(dest);
-            }
-            break;
-        }
-        match moved {
-            Some(dest) => out.push((name.clone(), dest.to_string_lossy().to_string())),
-            None => out.push(fallback()),
-        }
-    }
-    out
-}
 
 impl NiuDrop {
     pub(crate) fn logo_click(&mut self, cx: &mut Context<Self>) {
@@ -340,7 +255,7 @@ impl NiuDrop {
             .h_full()
             .min_w_0()
             .window_control_area(WindowControlArea::Drag)
-            .child(div().flex_none().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x2f8f6b)))
+            .child(div().flex_none().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(0x00aeec)))
             .child(
                 div()
                     .min_w_0()

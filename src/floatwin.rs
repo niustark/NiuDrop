@@ -861,7 +861,7 @@ pub(crate) mod winfloat {
         }
     }
 
-    /// 主窗口创建时的初始位置放在鼠标所在显示器工作区右下角，避免先在左上角闪一下再挪过去
+    /// 主窗口没有可用显示器信息时的兜底初始位置：放在鼠标所在显示器工作区正中间
     pub fn initial_main_pos() -> (f32, f32) {
         unsafe {
             let mut cursor = POINT { x: 0, y: 0 };
@@ -870,9 +870,13 @@ pub(crate) mod winfloat {
             let Some((work, scale)) = crate::monitor_work_area(mon) else {
                 return (100.0, 100.0);
             };
-            let x = work.right as f32 / scale - 12.0 - crate::dock::MAIN_W;
-            let y = work.bottom as f32 / scale - 12.0 - crate::dock::MAIN_H;
-            (x.max(work.left as f32 / scale), y.max(work.top as f32 / scale))
+            let work_l = work.left as f32 / scale;
+            let work_t = work.top as f32 / scale;
+            let work_w = (work.right - work.left) as f32 / scale;
+            let work_h = (work.bottom - work.top) as f32 / scale;
+            let x = work_l + ((work_w - crate::dock::MAIN_W) / 2.0).max(0.0);
+            let y = work_t + ((work_h - crate::dock::MAIN_H) / 2.0).max(0.0);
+            (x, y)
         }
     }
 

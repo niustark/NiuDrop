@@ -104,6 +104,23 @@ fn write_uninstall_registry(dir: &Path) -> Result<(), String> {
     }
 }
 
+/// 清理 NiuDrop 的开机启动注册表项，保证安装后默认不会开机自启。
+fn remove_autostart_entry() {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegDeleteKeyValueW, HKEY_CURRENT_USER,
+    };
+    unsafe {
+        let run = fsops::wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
+        let name = fsops::wide("NiuDrop");
+        let _ = RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(run.as_ptr()),
+            PCWSTR(name.as_ptr()),
+        );
+    }
+}
+
 // ---------- shortcuts ----------
 
 struct ComGuard(bool);
@@ -260,14 +277,29 @@ pub fn install(
             .map_err(|e| format!("替换 {} 失败: {e}", dst.display()))?;
     }
 
-    // 全新安装（尚无 data/settings.json）时显式写入协议默认值：
-    // 华为/小米互传默认开启，OPPO/一加/真我互传默认关闭；升级时保留用户已有设置。
+    // 安装时写入默认设置：华为/小米互传默认开启，OPPO/一加/真我互传默认关闭；
+    // “开机启动”“启动后隐藏窗口”默认关闭（全新安装写入显式 false，覆盖安装也强制重置为关闭）。
     let data_dir = dir.join("data");
     let settings_path = data_dir.join("settings.json");
-    if !settings_path.exists() {
-        let _ = fs::create_dir_all(&data_dir);
-        let _ = fs::write(&settings_path, r#"{"huawei":true,"xiaomi":true,"oppo":false}"#);
+    if fs::create_dir_all(&data_dir).is_ok() {
+        let mut obj = fs::read_to_string(&settings_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        if obj.is_empty() {
+            obj.insert("huawei".into(), true.into());
+            obj.insert("xiaomi".into(), true.into());
+            obj.insert("oppo".into(), false.into());
+        }
+        obj.insert("start_with_windows".into(), false.into());
+        obj.insert("start_hidden".into(), false.into());
+        let _ = fs::write(
+            &settings_path,
+            serde_json::Value::Object(obj).to_string(),
+        );
     }
+    remove_autostart_entry();
 
     progress.set(64, "正在写入卸载程序…");
     if !has_uninstaller {

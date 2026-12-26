@@ -66,14 +66,14 @@ impl NiuDrop {
 
         // 雷达：同心圆 + 中央本机圆盘 + 环上设备节点（图标/名称/协议）
         let host = host_kind(&self.settings.device_icon);
-        let cy = 165.0_f32;
+        let cy = 200.0_f32;
         let update_prompt = if self.update_dismissed {
             None
         } else {
             self.update_info.clone()
         };
         let y_off = if update_prompt.is_some() { 48.0 } else { 0.0 };
-        let radar_h = 330.0 + y_off;
+        let radar_h = 400.0 + y_off;
         let mut radar = div()
             .relative()
             .w_full()
@@ -93,7 +93,7 @@ impl NiuDrop {
                     .left(px(0.))
                     .top(px(y_off))
                     .w_full()
-                    .h(px(330.))
+                    .h(px(400.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -124,9 +124,9 @@ impl NiuDrop {
                             let eased = 1.0 - (1.0 - t).powf(2.2);
                             let d = base * (0.12 + (1.35 - 0.12) * eased);
                             let fade = if t < 0.12 {
-                                t / 0.12
+                                0.3 + 0.7 * (t / 0.12)
                             } else {
-                                (1.0 - (t - 0.12) / 0.88).max(0.0)
+                                0.3 + 0.7 * (1.0 - (t - 0.12) / 0.88).max(0.0)
                             };
                             waves = waves.child(
                                 div()
@@ -185,11 +185,12 @@ impl NiuDrop {
                             .child("本机"),
                     ),
             );
+        let mut grid = div().relative().w(px(480.)).h(px(400.));
         for (i, p) in peers_snapshot.iter().take(8).enumerate() {
             // 3×3 九宫格布局：中间是本机，周围 8 个位置按顺时针放设备，
             // 每个设备都有独立的图标+名称+协议区域，多设备时不会互相遮挡。
-            const COLS: [f32; 3] = [62.0, 188.0, 314.0];
-            const ROWS: [f32; 3] = [60.0, 165.0, 270.0];
+            const COLS: [f32; 3] = [80.0, 240.0, 400.0];
+            const ROWS: [f32; 3] = [56.0, 200.0, 336.0];
             const SLOTS: [(usize, usize); 8] = [
                 (1, 0), // 上
                 (2, 0), // 右上
@@ -217,7 +218,7 @@ impl NiuDrop {
             let peer_name_3 = p.name.clone();
             let is_easter = p.id.starts_with("easter:");
             let is_default = self.settings.default_devices.first().is_some_and(|x| x == &p.id);
-            radar = radar
+            grid = grid
                 .child(
                     div()
                         .id(("peer-disc", i))
@@ -225,7 +226,7 @@ impl NiuDrop {
                         .cursor_pointer()
                         .absolute()
                         .left(px(px_c - 25.0))
-                        .top(px(y_off + py_c - 25.0))
+                        .top(px(py_c - 25.0))
                         .w(px(50.))
                         .h(px(50.))
                         .rounded_full()
@@ -296,9 +297,9 @@ impl NiuDrop {
                         .occlude()
                         .cursor_pointer()
                         .absolute()
-                        .left(px(px_c - 56.0))
-                        .top(px(y_off + py_c + 28.0))
-                        .w(px(112.))
+                        .left(px(px_c - 80.0))
+                        .top(px(py_c + 28.0))
+                        .w(px(160.))
                         .flex()
                         .justify_center()
                         .overflow_hidden()
@@ -338,9 +339,9 @@ impl NiuDrop {
                         .occlude()
                         .cursor_pointer()
                         .absolute()
-                        .left(px(px_c - 56.0))
-                        .top(px(y_off + py_c + 45.0))
-                        .w(px(112.))
+                        .left(px(px_c - 80.0))
+                        .top(px(py_c + 45.0))
+                        .w(px(160.))
                         .flex()
                         .justify_center()
                         .child(
@@ -370,6 +371,19 @@ impl NiuDrop {
                             }))
                         }),
                 );
+        }
+        if !peers_snapshot.is_empty() {
+            radar = radar.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(y_off))
+                    .w_full()
+                    .h(px(400.))
+                    .flex()
+                    .justify_center()
+                    .child(grid),
+            );
         }
         if peers_snapshot.is_empty() {
             radar = radar.child(
@@ -671,120 +685,7 @@ impl NiuDrop {
             col = col.child(card);
         }
 
-        // 拖放区：拖放文件到这里 / 或直接拖到上方设备 + 添加文件 + 粘贴
-        let drop = div()
-            .id("dropzone")
-            .w_full()
-            .rounded(px(12.))
-            .border_1()
-            .border_dashed()
-            .border_color(rgb(0xd9d9df))
-            .bg(rgb(WHITE))
-            .drag_over::<ExternalPaths>(|s, _p, _w, _cx| {
-                s.bg(rgb(0xd8f3e6)).border_color(rgb(0x7fd3b0))
-            })
-            .px(px(10.))
-            .py(px(9.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(9.))
-            .child(
-                div()
-                    .w(px(34.))
-                    .h(px(34.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(rgb(SOFT))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(nav_svg(SVG_RECEIVED, 16., 0x4a4a52)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_grow(1.)
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(FG))
-                            .child("拖放文件到这里"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(rgb(MUTED))
-                            .child("或直接拖到上方设备"),
-                    ),
-            )
-            .child(
-                chip_button_icon(("addfiles", 1), SVG_ADD, "添加文件").on_click(cx.listener(
-                    |_, _, _, cx| {
-                        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                            files: true,
-                            directories: false,
-                            multiple: true,
-                            prompt: None,
-                        });
-                        cx.spawn(async move |weak, cx| {
-                            if let Ok(Ok(Some(paths))) = rx.await {
-                                let files: Vec<String> = paths
-                                    .iter()
-                                    .map(|p| p.to_string_lossy().to_string())
-                                    .collect();
-                                let _ = weak.update(cx, |app, cx| app.send_dropped_files(files, cx));
-                            }
-                        })
-                        .detach();
-                    },
-                )),
-            )
-            .child(
-                chip_button_icon(("paste", 2), SVG_PASTE, "粘贴").on_click(cx.listener(|this, _, _, cx| {
-                    let mut files: Vec<String> = Vec::new();
-                    if let Some(item) = cx.read_from_clipboard() {
-                        for e in item.entries {
-                            match e {
-                                gpui::ClipboardEntry::ExternalPaths(p) => {
-                                    for path in p.paths() {
-                                        files.push(path.to_string_lossy().to_string());
-                                    }
-                                }
-                                gpui::ClipboardEntry::String(s) => {
-                                    for line in s.text.lines() {
-                                        let t = line.trim().trim_matches('"');
-                                        if !t.is_empty() && std::path::Path::new(t).exists() {
-                                            files.push(t.to_string());
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    if files.is_empty() {
-                        this.notice = "剪贴板里没有可发送的文件".into();
-                        cx.notify();
-                    } else {
-                        this.send_dropped_files(files, cx);
-                    }
-                })),
-            )
-            .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
-                let files: Vec<String> = drop
-                    .paths()
-                    .iter()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .collect();
-                this.send_dropped_files(files, cx);
-            }));
-        col = col.child(drop);
-
+        
         if !self.notice.is_empty() {
             col = col.child(
                 div()
