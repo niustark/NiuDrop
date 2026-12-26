@@ -59,7 +59,7 @@ fn progress_meta(done: u64, total: u64, speed: f64) -> String {
 }
 
 #[derive(Clone)]
-enum FadeSnap {
+pub(crate) enum FadeSnap {
     Send {
         peer: String,
         done: u64,
@@ -79,6 +79,12 @@ enum FadeSnap {
 }
 
 impl FadeSnap {
+    pub(crate) fn total(&self) -> u64 {
+        match self {
+            Self::Send { total, .. } | Self::Recv { total, .. } => *total,
+        }
+    }
+
     fn complete(&self) -> bool {
         match self {
             Self::Send { done, total, asking, .. } => {
@@ -103,6 +109,8 @@ pub(crate) struct FloatView {
     done_at: Option<std::time::Instant>,
     /// 当前整体透明度（仅淡出阶段 < 1）
     fade_alpha: f32,
+    /// 最近一次已消费的传输完成序号
+    handled_done_seq: u64,
 }
 
 impl FloatView {
@@ -141,6 +149,7 @@ impl FloatView {
             snap: None,
             done_at: None,
             fade_alpha: 1.0,
+            handled_done_seq: 0,
         }
     }
 
@@ -148,7 +157,7 @@ impl FloatView {
         if self.hwnd == 0 {
             return;
         }
-        let (enabled, edge, snap, previewing) = {
+        let (enabled, edge, live_snap, previewing, done_seq, last_done) = {
             let a = self.app.read(cx);
             let snap = if a.send_active {
                 Some(FadeSnap::Send {
@@ -178,8 +187,24 @@ impl FloatView {
                 a.float_preview_at
                     .map(|t| t.elapsed() < Duration::from_millis(1600))
                     .unwrap_or(false),
+                a.float_done_seq,
+                a.last_float_done.clone(),
             )
         };
+        let mut snap = live_snap;
+        let mut just_done_at = None;
+        if snap.is_some() {
+            // 正在传输：同时把当前完成序号记为已消费，避免结束后重复补显
+            self.handled_done_seq = done_seq;
+        } else if done_seq != self.handled_done_seq {
+            self.handled_done_seq = done_seq;
+            if let Some((done_snap, at)) = last_done
+                && at.elapsed() < FADE_HOLD + FADE_DURATION
+            {
+                snap = Some(done_snap);
+                just_done_at = Some(at);
+            }
+        }
         let transfer = snap.is_some();
         crate::edge_drop::sync(enabled, &edge);
         let dropped = crate::edge_drop::take_dropped_files();
@@ -191,13 +216,15 @@ impl FloatView {
             self.hold_since = None;
             let complete = snap.as_ref().is_some_and(FadeSnap::complete);
             self.snap = snap;
-            if complete {
+            if let Some(at) = just_done_at {
+                self.done_at = Some(at);
+            } else if complete {
                 self.done_at.get_or_insert_with(std::time::Instant::now);
             } else {
                 self.done_at = None;
             }
             self.fade_alpha = 1.0;
-            if !self.shown || self.shown_edge != edge {
+            if !self.shown || self.shown_edge != edge || !winfloat::on_screen(self.hwnd) {
                 winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
                 self.shown = true;
                 self.shown_edge = edge;
@@ -243,7 +270,7 @@ impl FloatView {
         }
         if previewing {
             self.hold_since = None;
-            if !self.shown || self.shown_edge != edge {
+            if !self.shown || self.shown_edge != edge || !winfloat::on_screen(self.hwnd) {
                 winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
                 self.shown = true;
                 self.shown_edge = edge;
@@ -260,6 +287,9 @@ impl FloatView {
                     self.shown_edge = edge;
                     cx.notify();
                 }
+            } else if !winfloat::on_screen(self.hwnd) {
+                winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
+                cx.notify();
             } else if !winfloat::cursor_on_window_monitor(self.hwnd) {
                 // 拖着文件跨到另一块屏幕时，悬浮窗跟随到当前光标所在屏幕
                 winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
@@ -660,6 +690,38 @@ pub(crate) mod winfloat {
         GetCursorPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
     };
 
+    /// 窗口当前是否确实在某个显示器工作区内可见（防止逻辑上 shown 但实际被移出屏幕/隐藏）
+    pub fn on_screen(hwnd: isize) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        unsafe {
+            use windows_sys::Win32::Foundation::RECT;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetWindowRect, IsWindowVisible,
+            };
+            let hw = hwnd as HWND;
+            if IsWindowVisible(hw) == 0 {
+                return false;
+            }
+            let mut rc: RECT = std::mem::zeroed();
+            if GetWindowRect(hw, &mut rc) == 0 {
+                return false;
+            }
+            let mon = windows_sys::Win32::Graphics::Gdi::MonitorFromWindow(
+                hw,
+                MONITOR_DEFAULTTONEAREST,
+            );
+            let Some((work, _)) = crate::monitor_work_area(mon) else {
+                return false;
+            };
+            rc.right > work.left
+                && rc.left < work.right
+                && rc.bottom > work.top
+                && rc.top < work.bottom
+        }
+    }
+
     pub fn hwnd_of(window: &gpui::Window) -> Option<isize> {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let handle = HasWindowHandle::window_handle(window).ok()?;
@@ -937,6 +999,9 @@ pub(crate) mod winfloat {
 
 #[cfg(not(windows))]
 pub(crate) mod winfloat {
+    pub fn on_screen(_hwnd: isize) -> bool {
+        false
+    }
     pub fn hwnd_of(_window: &gpui::Window) -> Option<isize> {
         None
     }

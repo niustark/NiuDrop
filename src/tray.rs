@@ -140,6 +140,16 @@
         FLOAT_HWND.store(hwnd, Ordering::SeqCst);
     }
 
+    /// 当前有效的悬浮窗句柄；窗口不存在或已销毁时返回 0，供主循环按需重建
+    pub fn float_hwnd() -> isize {
+        let h = FLOAT_HWND.load(Ordering::SeqCst);
+        if h != 0 && unsafe { IsWindow(h as HWND) } != 0 {
+            h
+        } else {
+            0
+        }
+    }
+
     /// 有可用更新时切换红点图标，并把新版本信息写入托盘悬停提示
     pub fn set_update_available(tag: Option<&str>) {
         if let Ok(mut g) = UPDATE_TAG.lock() {

@@ -514,6 +514,12 @@ struct NiuDrop {
     send_total: u64,
     send_peer: String,
     send_job_id: Option<String>,
+    /// 最近一次成功传输的完整快照与完成时刻，供悬浮窗补显短传输/错过轮询的收尾
+    last_float_done: Option<(crate::floatwin::FadeSnap, std::time::Instant)>,
+    /// 每次传输完成递增，悬浮窗据此只消费一次完成快照
+    float_done_seq: u64,
+    /// 悬浮窗缺失时的下一次重建尝试时间
+    float_reopen_at: std::time::Instant,
     selected_default: Option<String>,
     docked: bool,
     /// 窗口位置/尺寸变化后延迟落盘的到期时间
@@ -982,6 +988,12 @@ impl NiuDrop {
         .detach();
     }
 
+    /// 记录一次成功传输的完成快照；即使传输很快、悬浮窗轮询没赶上进行中状态，也能显示 100% 收尾
+    pub(crate) fn record_float_done(&mut self, snap: crate::floatwin::FadeSnap) {
+        self.float_done_seq = self.float_done_seq.wrapping_add(1);
+        self.last_float_done = Some((snap, std::time::Instant::now()));
+    }
+
     /// 实际把发送命令下发给 worker（也用于自动重试）
     fn dispatch_send(&mut self, proto: &str, peer_id: String, files: Vec<String>, cx: &mut Context<Self>) {
         let id = format!(
@@ -1118,6 +1130,14 @@ impl NiuDrop {
             self.geom_dirty_at = None;
             dock::persist_screen_layouts();
             save_settings(&self.settings);
+        }
+        // 悬浮窗被意外销毁/首次创建失败时自动补建，避免传输时完全看不到悬浮条
+        if crate::tray::float_hwnd() == 0
+            && std::time::Instant::now() >= self.float_reopen_at
+        {
+            self.float_reopen_at = std::time::Instant::now() + Duration::from_secs(3);
+            let entity = cx.entity();
+            crate::floatwin::open_float_window(entity, cx);
         }
         self.sync_local_ip(cx);
         while let Ok((tag, v)) = self.rx.try_recv() {
@@ -1309,8 +1329,19 @@ impl NiuDrop {
                     if self.history.len() > 50 {
                         self.history.truncate(50);
                     }
+                    let done_snap = self.incoming.as_ref().map(|inc| crate::floatwin::FadeSnap::Recv {
+                        sender: inc.sender.clone(),
+                        done: inc.total.max(inc.done),
+                        total: inc.total,
+                        speed: 0.0,
+                        state: 1,
+                        queued: self.send_queue.len(),
+                    });
                     if self.incoming.as_ref().is_some_and(|inc| Some(inc.id.as_str()) == v["id"].as_str() || v["id"].is_null()) {
                         self.incoming = None;
+                    }
+                    if let Some(snap) = done_snap && snap.total() > 0 {
+                        self.record_float_done(snap);
                     }
                     self.notice = format!("已收到 {} 个文件 → {}", names.len().max(1), folder);
                     if self.settings.sound {
@@ -1386,6 +1417,30 @@ impl NiuDrop {
                             )
                         }
                         "sent" => {
+                            let total = if self.send_total > 0 {
+                                self.send_total.max(self.send_done)
+                            } else {
+                                self.pending_send
+                                    .as_ref()
+                                    .map(|(_, files)| {
+                                        files
+                                            .iter()
+                                            .filter_map(|f| std::fs::metadata(f).ok())
+                                            .map(|m| m.len())
+                                            .sum::<u64>()
+                                    })
+                                    .unwrap_or(0)
+                            };
+                            if total > 0 {
+                                self.record_float_done(crate::floatwin::FadeSnap::Send {
+                                    peer: self.send_peer.clone(),
+                                    done: total,
+                                    total,
+                                    speed: 0.0,
+                                    asking: false,
+                                    queued: self.send_queue.len(),
+                                });
+                            }
                             if let Some((peer, files)) = self.pending_send.take() {
                                 for f in files.into_iter().rev().take(20) {
                                     let p = std::path::PathBuf::from(&f);
@@ -1937,6 +1992,9 @@ fn main() {
                         send_total: 0,
                         send_peer: String::new(),
                         send_job_id: None,
+                        last_float_done: None,
+                        float_done_seq: 0,
+                        float_reopen_at: std::time::Instant::now() + Duration::from_secs(3),
                         selected_default: None,
                         docked: false,
                         geom_dirty_at: None,
