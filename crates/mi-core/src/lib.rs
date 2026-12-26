@@ -1,5 +1,8 @@
 //! Cross-platform pure-Rust Xiaomi HyperConnect / Lyra LAN core.
 //! Zero proprietary Xiaomi binaries, zero OpenSSL, zero FFmpeg.
+//!
+//! 稳定基线：mi-hyperconnect-lite v2.3.2（NiuDrop 定制版）。
+//! 禁止整体升级上游；只按需合并纯局域网相关修复，详见 `../UPSTREAM.md`。
 pub mod common;
 pub mod config;
 pub mod features;

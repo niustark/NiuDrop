@@ -1,0 +1,29 @@
+# 小米协议栈上游基线说明（请勿随意升级）
+
+> **稳定基线：`mi-hyperconnect-lite` v2.3.2（NiuDrop 定制版）**
+>
+> 当前 `crates/mi-core`、`crates/mi-proto` 及 `crates/niudrop-xiaomi` 已在 HyperOS 2 实际设备上验证稳定。
+> **禁止把整个 `mi-core` / `mi-proto` 替换成上游新版或执行全量合并。**
+
+## 固定规则
+
+1. **冻结上游整体升级**：不整体跟随 `Aurum807/mi-hyperconnect-lite` 的版本升级，不直接覆盖 `crates/mi-core`、`crates/mi-proto`。
+2. **只按需挑修复**：仅评估、合并与「纯局域网路线」直接相关的缺陷修复（超时、稳定性、安全、数据完整性等）；每次只合并单条改动并做回归测试。
+3. **保持 NiuDrop 定制点**：
+   - 账号模式 + 纯局域网 KCP，不切 Wi-Fi Direct / P2P、不主动切换网卡；
+   - 保留 HyperOS 2 兼容处理（`DeviceType=4` 身份、BLE PCM 广播、能力声明等，见 `crates/niudrop-xiaomi/src/worker.rs`、`ble.rs`）；
+   - 不启用跨设备剪贴板同步；
+   - 保留 NiuDrop 的 worker 标准输入输出协议、发送取消/重试/悬浮窗联动。
+4. **明确不要直接搬入的上游能力**（会改变网络主路径或扩大范围）：`p2p_win` / Wi-Fi Direct 升级、完整 BLE GATT 连接栈、跨设备剪贴板同步、PC 传 PC、系统代理、自动更新器等。
+5. **合并前检查**：至少回归验证电脑→手机、手机→电脑、大文件、取消/重试、HyperOS 2 真机互传；不能通过就不合并。
+
+## 后续可单独评估的上游修复（仅候选，未自动合并）
+
+- 大文件接收时空闲通道 60 秒读超时误中断的问题（`features/mishare/receive.rs`）
+- 接收文件发布前的 SHA-256 校验
+- 发送端 `ChannelCloseGuard` / 数据 socket 异常清理
+- `net_bypass::interface_index_for_ipv4` 缓冲区不足重试
+- 账号登录/账号目录事务与并发安全修复（`identity/account.rs`）
+- 其他仅涉及纯局域网 KCP 稳定性与安全性的单点修复
+
+合并任何候选前，请先确认它与 NiuDrop 当前精简后的纯局域网结构兼容。

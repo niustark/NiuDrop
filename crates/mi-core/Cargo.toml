@@ -1,3 +1,5 @@
+# 稳定基线：来自 mi-hyperconnect-lite v2.3.2（NiuDrop 定制版）。
+# 禁止整体升级上游；只允许按需 cherry-pick 纯局域网相关修复，见同目录 UPSTREAM.md。
 [package]
 name = "mi-core"
 version = "2.3.2"

@@ -1,4 +1,5 @@
 //! Pure wire formats and frozen `prost` schemas. Protocol modules never perform I/O.
+//! 稳定基线：与 mi-core 一同固定在 mi-hyperconnect-lite v2.3.2，禁止整体升级上游。
 pub type Result<T> = anyhow::Result<T>;
 
 pub mod capabilities;
