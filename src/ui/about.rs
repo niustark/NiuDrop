@@ -459,6 +459,7 @@ impl NiuDrop {
                     .text_size(px(11.5))
                     .text_color(rgb(MUTED))
                     .w_full()
+                    .pl(px(44.))
                     .child("完整许可文本与源码获取说明见安装目录 licenses 文件夹。"),
             )
     }
