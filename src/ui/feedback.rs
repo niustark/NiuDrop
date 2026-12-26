@@ -724,11 +724,15 @@ impl NiuDrop {
                                     .h(px(36.))
                                     .px(px(18.))
                                     .rounded(px(9.))
-                                    .bg(rgb(if busy { 0x9a9aa2 } else { CHARCOAL }))
+                                    .border_1()
+                                    .border_color(rgb(0xdedee3))
+                                    .bg(rgb(WHITE))
+                                    .hover(|s| s.bg(rgb(0xf0f0f2)))
+                                    .active(|s| s.bg(rgb(0xe2e2e6)))
                                     .flex()
                                     .items_center()
                                     .text_size(px(13.5))
-                                    .text_color(rgb(WHITE))
+                                    .text_color(rgb(if busy { MUTED } else { FG }))
                                     .child(if busy { "提交中…" } else { "提交反馈" })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.fb_submit_now(cx);
