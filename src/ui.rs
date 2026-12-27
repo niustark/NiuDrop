@@ -94,7 +94,7 @@ pub(crate) fn toggle_switch(on: bool) -> impl IntoElement {
         .w(px(40.))
         .h(px(22.))
         .rounded_full()
-        .bg(rgb(if on { 0xace0f9 } else { 0xd0d0d6 }))
+        .bg(rgb(if on { 0x00c375 } else { 0xd0d0d6 }))
         .flex()
         .items_center()
         .child(
