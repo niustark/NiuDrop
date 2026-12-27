@@ -228,6 +228,7 @@ enum Command {
         service: String,
         reply: oneshot::Sender<Result<Channel>>,
     },
+    #[allow(dead_code)]
     Networking {
         module: u8,
         data: Vec<u8>,
@@ -239,6 +240,7 @@ enum Command {
         data: Option<Vec<u8>>,
         reply: oneshot::Sender<Result<()>>,
     },
+    #[allow(dead_code)]
     SetClipboardActive {
         active: bool,
         reply: oneshot::Sender<()>,

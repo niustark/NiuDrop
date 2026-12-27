@@ -13,7 +13,7 @@ settings.json
 
 # 反馈服务：依赖、本地密钥与 Wrangler 缓存（禁止提交）
 # 服务端源码只保留在本地，不上传到公开仓库
-/fb-niudrop/
+/fb-NiuDrop/
 node_modules/
 **/node_modules/
 .secrets/
@@ -26,3 +26,6 @@ node_modules/
 
 # 本机构建缓存配置（不同机器路径不同）
 /.cargo/
+
+# 发布/运维脚本（本机专用，不上传 GitHub）
+/dl-NiuDrop/

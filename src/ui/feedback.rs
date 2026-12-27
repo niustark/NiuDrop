@@ -696,19 +696,7 @@ impl NiuDrop {
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                div()
-                                    .id("fb-cancel")
-                                    .cursor_pointer()
-                                    .h(px(36.))
-                                    .px(px(14.))
-                                    .rounded(px(9.))
-                                    .border_1()
-                                    .border_color(rgb(0xdedee3))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(13.5))
-                                    .text_color(rgb(0x3a3a40))
-                                    .child("取消")
+                                button_sized(("fb-cancel", 0), "取消", ButtonKind::Secondary, 36., 14., 13.5)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if !this.fb_busy {
                                             this.fb_view = 0;
@@ -718,25 +706,20 @@ impl NiuDrop {
                                     })),
                             )
                             .child(
-                                div()
-                                    .id("fb-submit")
-                                    .cursor_pointer()
-                                    .h(px(36.))
-                                    .px(px(18.))
-                                    .rounded(px(9.))
-                                    .border_1()
-                                    .border_color(rgb(0xdedee3))
-                                    .bg(rgb(WHITE))
-                                    .hover(|s| s.bg(rgb(0xf0f0f2)))
-                                    .active(|s| s.bg(rgb(0xe2e2e6)))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(13.5))
-                                    .text_color(rgb(if busy { MUTED } else { FG }))
-                                    .child(if busy { "提交中…" } else { "提交反馈" })
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                button_sized(
+                                    ("fb-submit", 0),
+                                    if busy { "提交中…" } else { "提交反馈" },
+                                    ButtonKind::Secondary,
+                                    36.,
+                                    18.,
+                                    13.5,
+                                )
+                                .when(busy, |s| s.text_color(rgb(MUTED)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if !this.fb_busy {
                                         this.fb_submit_now(cx);
-                                    })),
+                                    }
+                                })),
                             ),
                     ),
             );

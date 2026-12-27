@@ -52,40 +52,91 @@ pub(crate) fn rail_item(id: (&'static str, usize), svg_data: &'static str, activ
         }))
 }
 
-pub(crate) fn chip_button_icon(id: (&'static str, usize), data: &'static str, text: &str) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(30.))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(rgb(0xdedee3))
-        .bg(rgb(WHITE))
-        .text_size(px(12.))
-        .text_color(rgb(0x3a3a40))
-        .cursor_pointer()
-        .child(nav_svg(data, 13., 0x4a4a52))
-        .child(SharedString::from(text.to_string()))
+// 统一按钮色板：主按钮用品牌绿，次要按钮白底浅灰描边；不使用黑色强调色。
+const BTN_BORDER: u32 = 0xdedee3;
+const BTN_TEXT: u32 = 0x3a3a40;
+const BTN_HOVER: u32 = 0xf0f0f2;
+const BTN_ACTIVE: u32 = 0xe2e2e6;
+const BTN_PRIMARY_BG: u32 = 0x00c375;
+const BTN_PRIMARY_HOVER: u32 = 0x00b56b;
+const BTN_PRIMARY_ACTIVE: u32 = 0x00a65f;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ButtonKind {
+    Primary,
+    Secondary,
 }
 
-pub(crate) fn chip_button(id: (&'static str, usize), text: &str) -> gpui::Stateful<gpui::Div> {
-    div()
+/// 所有操作按钮共用的样式：8px 圆角、居中文字、悬停/按下反馈一致。
+pub(crate) fn button_sized(
+    id: (&'static str, usize),
+    text: &str,
+    kind: ButtonKind,
+    height: f32,
+    padding_x: f32,
+    text_size: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let base = div()
         .id(id)
-        .h(px(30.))
-        .px(px(12.))
+        .flex_none()
+        .h(px(height))
+        .px(px(padding_x))
         .flex()
         .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .text_size(px(text_size))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .child(SharedString::from(text.to_string()));
+    match kind {
+        ButtonKind::Primary => base
+            .bg(rgb(BTN_PRIMARY_BG))
+            .text_color(rgb(WHITE))
+            .hover(|s| s.bg(rgb(BTN_PRIMARY_HOVER)))
+            .active(|s| s.bg(rgb(BTN_PRIMARY_ACTIVE))),
+        ButtonKind::Secondary => base
+            .border_1()
+            .border_color(rgb(BTN_BORDER))
+            .bg(rgb(WHITE))
+            .text_color(rgb(BTN_TEXT))
+            .hover(|s| s.bg(rgb(BTN_HOVER)))
+            .active(|s| s.bg(rgb(BTN_ACTIVE))),
+    }
+}
+
+/// 标准高度（30px）操作按钮。
+pub(crate) fn button(id: (&'static str, usize), text: &str, kind: ButtonKind) -> gpui::Stateful<gpui::Div> {
+    button_sized(id, text, kind, 30., 12., 12.5)
+}
+
+/// 白底浅灰描边的次要按钮（历史调用名保留）。
+pub(crate) fn chip_button(id: (&'static str, usize), text: &str) -> gpui::Stateful<gpui::Div> {
+    button(id, text, ButtonKind::Secondary)
+}
+
+/// 仅图标的小按钮，边框、圆角与悬停反馈同次要按钮。
+pub(crate) fn icon_button(
+    id: (&'static str, usize),
+    svg_data: &'static str,
+    icon_size: f32,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(28.))
+        .h(px(26.))
+        .flex()
+        .items_center()
+        .justify_center()
         .rounded(px(8.))
         .border_1()
-        .border_color(rgb(0xdedee3))
+        .border_color(rgb(BTN_BORDER))
         .bg(rgb(WHITE))
-        .text_size(px(12.5))
-        .text_color(rgb(0x3a3a40))
+        .hover(|s| s.bg(rgb(BTN_HOVER)))
+        .active(|s| s.bg(rgb(BTN_ACTIVE)))
         .cursor_pointer()
-        .child(SharedString::from(text.to_string()))
+        .child(nav_svg(svg_data, icon_size, 0x4a4a52))
 }
 
 

@@ -2,6 +2,7 @@
 //! 系统托盘、托盘菜单与主窗口显隐控制。
 
     use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicU32, AtomicU8, Ordering};
+    use crate::win_util::wide;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
@@ -104,10 +105,6 @@
             let mut pt = POINT { x: 0, y: 0 };
             (GetCursorPos(&mut pt) != 0).then_some(pt)
         }
-    }
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     /// 光标是否落在指定窗口的矩形内

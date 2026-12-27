@@ -329,23 +329,7 @@ impl NiuDrop {
                                 .child(self.name_edit.clone()),
                         )
                         .child(
-                            div()
-                                .id("save-settings")
-                                .flex_none()
-                                .h(px(34.))
-                                .px(px(14.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(rgb(0xdedee3))
-                                .bg(rgb(WHITE))
-                                .hover(|s| s.bg(rgb(0xf0f0f2)))
-                                .active(|s| s.bg(rgb(0xe2e2e6)))
-                                .text_color(rgb(FG))
-                                .text_size(px(12.5))
-                                .cursor_pointer()
-                                .child("保存")
+                            button_sized(("save-settings", 0), "保存", ButtonKind::Secondary, 34., 14., 12.5)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let name = this.name_edit.read(cx).text.trim().to_string();
                                     let folder = this.folder_edit.read(cx).text.trim().to_string();

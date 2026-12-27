@@ -205,18 +205,7 @@ impl NiuDrop {
                                 },
                             ))
                         } else {
-                            div()
-                                .id("mi-login")
-                                .h(px(30.))
-                                .px(px(16.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(8.))
-                                .bg(rgb(0x2c2c33))
-                                .text_color(rgb(WHITE))
-                                .text_size(px(12.5))
-                                .cursor_pointer()
-                                .child("扫码登录")
+                            button_sized(("mi-login", 0), "扫码登录", ButtonKind::Primary, 30., 16., 12.5)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.mi_logging_in = true;
                                     this.mi_qr = None;

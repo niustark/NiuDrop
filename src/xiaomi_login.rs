@@ -9,8 +9,8 @@ use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL
 use base64::Engine;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::SigningKey;
-use p256::elliptic_curve::rand_core::{OsRng, RngCore};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::Generate;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::pkcs8::EncodePrivateKey;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -179,6 +179,7 @@ fn jar_cookie(jar: &Path, wanted: &[&str]) -> Option<String> {
 }
 
 fn random_fill(buf: &mut [u8]) {
+    use aes_gcm::aead::rand_core::{OsRng, RngCore};
     OsRng.fill_bytes(buf);
 }
 
@@ -496,7 +497,7 @@ fn provision_device(
         "设备信息",
     )?;
 
-    let secret = p256::SecretKey::random(&mut OsRng);
+    let secret = p256::SecretKey::generate();
     let private_der = secret
         .to_pkcs8_der()
         .map_err(|err| format!("无法导出设备私钥: {err}"))?;
@@ -507,7 +508,7 @@ fn provision_device(
     )?;
 
     let signing = SigningKey::from(&secret);
-    let public = secret.public_key().to_encoded_point(false);
+    let public = secret.public_key().to_sec1_point(false);
     let csr = build_csr(
         &device_cn(&creds.user, &device_id, device_type),
         &signing,

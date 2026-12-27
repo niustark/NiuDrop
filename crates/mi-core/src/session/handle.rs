@@ -287,6 +287,7 @@ impl Session {
     fn peer_lan_info(&self) -> Option<crate::session::PeerLanInfo> {
         crate::common::lock_or_recover(&self.inner.peer_lan, "session.peer_lan").clone()
     }
+    #[allow(dead_code)]
     pub(crate) fn peer_service_data(&self, unique_name: &str) -> Option<Vec<u8>> {
         crate::common::lock_or_recover(&self.inner.peer_services, "session.peer_services")
             .get(unique_name)
@@ -310,6 +311,7 @@ impl Session {
             .downcast::<T>()
             .unwrap_or_else(|_| unreachable!("session extension type id mismatch"))
     }
+    #[allow(dead_code)]
     pub(crate) fn report_phase(&self, phase: impl Into<String>) {
         let _ = self.inner.events.send(SessionEvent::Phase(phase.into()));
     }
@@ -436,6 +438,7 @@ impl Session {
         }
         Ok(channel)
     }
+    #[allow(dead_code)]
     pub(crate) async fn send_networking(&self, module: u8, data: &[u8]) -> Result<()> {
         let (reply, wait) = oneshot::channel();
         self.inner
@@ -493,6 +496,7 @@ impl Session {
     }
     /// Toggle local acceptance of inbound UniversalClipboard channels without
     /// withdrawing `pcmanager:universalClipboard` from Networking discovery.
+    #[allow(dead_code)]
     pub(crate) async fn set_clipboard_active(&self, active: bool) -> Result<()> {
         let (reply, wait) = oneshot::channel();
         self.inner

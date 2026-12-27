@@ -17,18 +17,22 @@ const EASTER_PEERS: [(&str, &str, &'static str); 8] = [
 impl NiuDrop {
     pub(crate) fn home_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         // 雷达：同心圆 + 中央本机圆盘 + 环上设备节点（图标/名称/协议）
-        let mut peers_snapshot = self.peers.clone();
-        if self.easter_devices && peers_snapshot.len() < 8 {
-            let need = 8 - peers_snapshot.len();
+        let mut easter_snapshot = Vec::new();
+        let peers_snapshot: &[PeerInfo] = if self.easter_devices && self.peers.len() < 8 {
+            easter_snapshot.clone_from(&self.peers);
+            let need = 8 - easter_snapshot.len();
             for (idx, (name, model, proto)) in EASTER_PEERS.iter().take(need).enumerate() {
-                peers_snapshot.push(PeerInfo {
+                easter_snapshot.push(PeerInfo {
                     id: format!("easter:{idx}"),
                     name: (*name).to_string(),
                     model: (*model).to_string(),
                     proto,
                 });
             }
-        }
+            &easter_snapshot
+        } else {
+            &self.peers
+        };
         let peer_count = peers_snapshot.len();
         let mut col = div()
             .id("home-scroll")
@@ -402,8 +406,31 @@ impl NiuDrop {
                     ),
             );
         }
-        if let Some((tag, url, pre)) = update_prompt {
-            let tag_label = format!("发现新版本 {}{}", tag, if pre { "（预览版）" } else { "" });
+        if let Some(info) = update_prompt {
+            let tag_label = format!(
+                "发现新版本 {}{}",
+                info.tag,
+                if info.prerelease { "（预览版）" } else { "" }
+            );
+            let direct = info.download.as_ref().map(|d| d.size).unwrap_or(0);
+            let stage = self.upd.stage;
+            let pct = self.upd.percent;
+            let subtitle = if stage == 1 {
+                format!("正在下载 {pct}%")
+            } else if stage >= 2 {
+                "正在安装新版本…".to_string()
+            } else if direct > 0 {
+                format!("一键更新 · {} MB", mb(direct))
+            } else {
+                format!("蓝奏云下载 · 提取码 {LANZOU_CODE}")
+            };
+            let action = if stage == 1 {
+                "取消"
+            } else if stage >= 2 {
+                "安装中"
+            } else {
+                "更新"
+            };
             radar = radar
                 .child(
                     div()
@@ -447,56 +474,34 @@ impl NiuDrop {
                                         .text_size(px(10.5))
                                         .text_color(rgb(MUTED))
                                         .whitespace_nowrap()
-                                        .child(format!(
-                                            "蓝奏云下载 · 提取码 {LANZOU_CODE}"
-                                        )),
+                                        .child(subtitle),
                                 ),
                         )
                         .child(
-                            div()
-                                .id("radar-upd-now")
-                                .cursor_pointer()
-                                .flex_none()
-                                .h(px(28.))
-                                .px(px(16.))
-                                .rounded(px(6.))
-                                .bg(rgb(PRIMARY))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(WHITE))
-                                        .child("更新"),
-                                )
+                            button_sized(("radar-upd-now", 0), &action, ButtonKind::Primary, 28., 16., 12.5)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.update_dismissed = true;
-                                    open_url(&url);
-                                    cx.notify();
+                                    if this.upd.stage == 1 {
+                                        this.cancel_update_download(cx);
+                                    } else if this.upd.stage >= 2 {
+                                        cx.notify();
+                                    } else if this
+                                        .update_info
+                                        .as_ref()
+                                        .and_then(|i| i.download.as_ref())
+                                        .is_some()
+                                    {
+                                        this.start_update_download(cx);
+                                    } else {
+                                        this.update_dismissed = true;
+                                        if let Some(info) = this.update_info.as_ref() {
+                                            open_url(&info.page);
+                                        }
+                                        cx.notify();
+                                    }
                                 })),
                         )
                         .child(
-                            div()
-                                .id("radar-upd-later")
-                                .cursor_pointer()
-                                .flex_none()
-                                .h(px(28.))
-                                .px(px(14.))
-                                .rounded(px(6.))
-                                .bg(rgb(WHITE))
-                                .border_1()
-                                .border_color(rgb(LINE))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(rgb(FG))
-                                        .child("以后"),
-                                )
+                            button_sized(("radar-upd-later", 0), "以后", ButtonKind::Secondary, 28., 14., 12.5)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.update_dismissed = true;
                                     cx.notify();
@@ -536,18 +541,7 @@ impl NiuDrop {
                             .flex_row()
                             .gap(px(8.))
                             .child(
-                                div()
-                                    .id("big-send-ok")
-                                    .h(px(30.))
-                                    .px(px(14.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(8.))
-                                    .bg(rgb(PRIMARY))
-                                    .text_color(rgb(WHITE))
-                                    .text_size(px(12.5))
-                                    .cursor_pointer()
-                                    .child("继续发送")
+                                button(("big-send-ok", 0), "继续发送", ButtonKind::Primary)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some((proto, peer_id, files, _)) = this.large_confirm.take() {
                                             this.enqueue_send(&proto, peer_id, files, cx);
@@ -556,20 +550,7 @@ impl NiuDrop {
                                     })),
                             )
                             .child(
-                                div()
-                                    .id("big-send-cancel")
-                                    .h(px(30.))
-                                    .px(px(14.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(8.))
-                                    .border_1()
-                                    .border_color(rgb(0xdedee3))
-                                    .bg(rgb(WHITE))
-                                    .text_color(rgb(0x3a3a40))
-                                    .text_size(px(12.5))
-                                    .cursor_pointer()
-                                    .child("取消")
+                                button(("big-send-cancel", 0), "取消", ButtonKind::Secondary)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.large_confirm = None;
                                         this.notice = "已取消发送".into();
@@ -609,18 +590,7 @@ impl NiuDrop {
                         .flex_row()
                         .gap(px(8.))
                         .child(
-                            div()
-                                .id("accept")
-                                .h(px(30.))
-                                .px(px(14.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(8.))
-                                .bg(rgb(PRIMARY))
-                                .text_color(rgb(WHITE))
-                                .text_size(px(12.5))
-                                .cursor_pointer()
-                                .child("接受")
+                            button(("accept", 0), "接受", ButtonKind::Primary)
                                 .on_click(cx.listener({
                                     let id = id.clone();
                                     move |this, _, _, cx| {
@@ -638,20 +608,7 @@ impl NiuDrop {
                                 })),
                         )
                         .child(
-                            div()
-                                .id("decline")
-                                .h(px(30.))
-                                .px(px(14.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(rgb(0xdedee3))
-                                .bg(rgb(WHITE))
-                                .text_color(rgb(0x3a3a40))
-                                .text_size(px(12.5))
-                                .cursor_pointer()
-                                .child("拒绝")
+                            button(("decline", 0), "拒绝", ButtonKind::Secondary)
                                 .on_click(cx.listener({
                                     let id = id.clone();
                                     move |this, _, _, cx| {
@@ -795,20 +752,7 @@ impl NiuDrop {
                             .child(format!("{} · {}", h.peer, h.name)),
                     )
                     .child(
-                        div()
-                            .id(("histcopy", i))
-                            .w(px(26.))
-                            .h(px(24.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(rgb(0xdedee3))
-                            .bg(rgb(WHITE))
-                            .cursor_pointer()
-                            .child(nav_svg(SVG_COPY, 14., 0x4a4a52))
+                        icon_button(("histcopy", i), SVG_COPY, 14.)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                     path_copy.clone(),
@@ -818,21 +762,7 @@ impl NiuDrop {
                             })),
                     )
                     .child(
-                        div()
-                            .id(("histopen", i))
-                            .h(px(26.))
-                            .px(px(10.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .rounded(px(7.))
-                            .border_1()
-                            .border_color(rgb(0xdedee3))
-                            .bg(rgb(WHITE))
-                            .text_size(px(11.5))
-                            .text_color(rgb(0x3a3a40))
-                            .cursor_pointer()
-                            .child("打开")
+                        button_sized(("histopen", i), "打开", ButtonKind::Secondary, 26., 10., 11.5)
                             .on_click(cx.listener(move |_, _, _, _| {
                                 if std::path::Path::new(&path).exists() {
                                     let _ = Command::new("explorer.exe")

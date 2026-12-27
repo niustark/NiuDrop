@@ -74,11 +74,21 @@ fn run_install(args: &[String], silent: bool) -> Result<(), String> {
         None
     };
     let no_launch = has_flag(args, "--no-launch");
+    // 应用内一键更新：保留用户设置的“开机启动/启动后隐藏”，并在装完后自动拉起新版本
+    let upgrade = has_flag(args, "--upgrade");
 
     if silent {
-        let desktop = desktop_override.unwrap_or(true);
-        install_ops::install(&dir, desktop, silent_progress())?;
-        // Silent install behaves like `--silent --no-launch` (matches old Inno `skipifsilent`).
+        let desktop = match desktop_override {
+            Some(v) => v,
+            // 升级时沿用“桌面快捷方式是否还在”，不凭升级动作把它加回来
+            None if upgrade => fsops::desktop_dir().join("NiuDrop.lnk").is_file(),
+            None => true,
+        };
+        install_ops::install(&dir, desktop, upgrade, silent_progress())?;
+        // 静默安装默认不启动；带 --launch 时按一键更新流程拉起新版本
+        if has_flag(args, "--launch") && !no_launch {
+            let _ = launch_app(&dir);
+        }
         return Ok(());
     }
 
@@ -105,7 +115,7 @@ fn run_install(args: &[String], silent: bool) -> Result<(), String> {
         "正在准备安装…",
         "安装完成",
         &success_content,
-        move |progress| install_ops::install(&install_dir, desktop, progress),
+        move |progress| install_ops::install(&install_dir, desktop, false, progress),
     )?;
     let _ = result;
     if !no_launch {

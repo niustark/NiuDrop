@@ -6,9 +6,9 @@ use base64::Engine as _;
 use block_padding::Pkcs7;
 use cbc::{Decryptor, Encryptor};
 use p256::ecdh::diffie_hellman;
+use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePublicKey, EncodePublicKey};
 use p256::SecretKey;
-use rand::rngs::OsRng;
 
 const IV: [u8; 16] = *b"0102030405060708";
 
@@ -20,7 +20,7 @@ pub struct Keys {
 impl Keys {
     pub fn new() -> Self {
         Self {
-            secret: SecretKey::random(&mut OsRng),
+            secret: SecretKey::generate(),
             key: None,
         }
     }

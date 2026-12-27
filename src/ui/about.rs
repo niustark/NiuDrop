@@ -6,24 +6,36 @@ impl NiuDrop {
     pub(crate) fn about_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let about_msg = self.about_update_msg.clone();
         let auto_update = self.settings.auto_update;
-        let has_new_update = self.update_info.as_ref().is_some_and(|(tag, _, _)| {
-            version_gt(tag.trim_start_matches(['v', 'V']), env!("CARGO_PKG_VERSION"))
+        let update_info = self.update_info.clone();
+        let has_new_update = update_info.as_ref().is_some_and(|info| {
+            version_gt(
+                info.tag.trim_start_matches(['v', 'V']),
+                env!("CARGO_PKG_VERSION"),
+            )
         });
-        let update_url = self
-            .update_info
+        let update_url = update_info
             .as_ref()
-            .map(|(_, url, _)| url.clone())
+            .map(|info| info.page.clone())
             .unwrap_or_else(|| LANZOU_URL.to_string());
+        let tag = update_info
+            .as_ref()
+            .map(|info| info.tag.clone())
+            .unwrap_or_default();
+        // 有直链和校验和才显示“立即更新”
+        let direct_size = update_info
+            .as_ref()
+            .and_then(|info| info.download.as_ref())
+            .map(|d| d.size)
+            .unwrap_or(0);
+        let upd_stage = self.upd.stage;
+        let upd_pct = self.upd.percent;
+        let upd_done = self.upd.done;
+        let upd_total = self.upd.total;
+        let upd_msg = self.upd.msg.clone();
         let status_msg = if !about_msg.is_empty() {
             about_msg
         } else if has_new_update {
-            format!(
-                "发现新版本 {}",
-                self.update_info
-                    .as_ref()
-                    .map(|(tag, _, _)| tag.as_str())
-                    .unwrap_or("")
-            )
+            format!("发现新版本 {tag}")
         } else {
             String::new()
         };
@@ -197,13 +209,118 @@ impl NiuDrop {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
+                            .gap(px(6.))
                             .child(
                                 div()
                                     .text_size(px(12.))
                                     .text_color(rgb(0x2f8f6b))
                                     .child(status_msg),
                             );
+                        if has_new_update && upd_stage == 1 {
+                            // 下载中：进度 + 取消
+                            let label = if upd_total > 0 {
+                                format!(
+                                    "正在下载 {}%（{}/{} MB）",
+                                    upd_pct,
+                                    mb(upd_done),
+                                    mb(upd_total)
+                                )
+                            } else {
+                                format!("正在下载 {}%（{} MB）", upd_pct, mb(upd_done))
+                            };
+                            block = block.child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_grow(1.)
+                                            .min_w_0()
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(0x1a73e8))
+                                            .child(label),
+                                    )
+                                    .child(
+                                        chip_button(("about-upd-cancel", 1), "取消").on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.cancel_update_download(cx);
+                                            }),
+                                        ),
+                                    ),
+                            );
+                        } else if has_new_update && upd_stage >= 2 {
+                            // 已下载待安装 / 安装中
+                            let text = if upd_msg.is_empty() {
+                                "安装包已就绪".to_string()
+                            } else {
+                                upd_msg.clone()
+                            };
+                            let mut row = div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_grow(1.)
+                                        .min_w_0()
+                                        .text_size(px(11.5))
+                                        .text_color(rgb(MUTED))
+                                        .child(text),
+                                );
+                            if upd_stage == 2 {
+                                row = row.child(
+                                    chip_button(("about-upd-install", 2), "重试安装").on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.install_downloaded(cx);
+                                        }),
+                                    ),
+                                );
+                            }
+                            block = block.child(row);
+                        } else if has_new_update && direct_size > 0 {
+                            // 有直链：一键下载并静默安装
+                            block = block.child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_grow(1.)
+                                            .min_w_0()
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(MUTED))
+                                            .child(format!(
+                                                "可直接下载安装（{} MB），需一次管理员授权",
+                                                mb(direct_size)
+                                            )),
+                                    )
+                                    .child(
+                                        chip_button(("about-upd-start", 3), "立即更新").on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.start_update_download(cx);
+                                            }),
+                                        ),
+                                    ),
+                            );
+                        } else if has_new_update && upd_stage == 0 && !upd_msg.is_empty() {
+                            block = block.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(0xc0392b))
+                                    .child(upd_msg.clone()),
+                            );
+                        }
                         if has_new_update {
                             block = block.child(
                                 div()

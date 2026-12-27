@@ -227,9 +227,11 @@ fn create_shortcuts(dir: &Path, desktop: bool) -> Result<(), String> {
 
 // ---------- install ----------
 
+/// `keep_user_config` 为真时视为应用内一键升级：保留用户已有的“开机启动/启动后隐藏”设置
 pub fn install(
     dir: &Path,
     desktop_shortcut: bool,
+    keep_user_config: bool,
     progress: fsops::Progress,
 ) -> Result<(), String> {
     progress.set(2, "准备安装目录…");
@@ -292,14 +294,19 @@ pub fn install(
             obj.insert("xiaomi".into(), true.into());
             obj.insert("oppo".into(), false.into());
         }
-        obj.insert("start_with_windows".into(), false.into());
-        obj.insert("start_hidden".into(), false.into());
+        // 一键升级不覆盖用户的启动偏好，也不清掉已有的开机启动项
+        if !keep_user_config {
+            obj.insert("start_with_windows".into(), false.into());
+            obj.insert("start_hidden".into(), false.into());
+        }
         let _ = fs::write(
             &settings_path,
             serde_json::Value::Object(obj).to_string(),
         );
     }
-    remove_autostart_entry();
+    if !keep_user_config {
+        remove_autostart_entry();
+    }
 
     progress.set(64, "正在写入卸载程序…");
     if !has_uninstaller {

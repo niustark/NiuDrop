@@ -2,6 +2,7 @@
 //! 应用内反馈：本地记录、云端提交与回复同步。
 //! 本地数据存放在程序安装目录的 data/feedback.json（不写 C 盘 AppData）。
 
+use crate::win_util::wide;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -649,11 +650,6 @@ pub(crate) fn load_image(path: &str) -> Result<FeedbackImage, String> {
         mime: "image/jpeg".into(),
         data: base64::engine::general_purpose::STANDARD.encode(out),
     })
-}
-
-#[cfg(windows)]
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// 使用系统 WinHTTP 发送 HTTPS 请求，返回 (HTTP 状态码, 响应正文)

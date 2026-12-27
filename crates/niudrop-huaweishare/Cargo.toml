@@ -23,7 +23,8 @@ serde_json.workspace = true
 sha1 = "0.11"
 rsa-sha2 = { package = "sha2", version = "0.11" }
 rsa-rand = { package = "rand", version = "0.10" }
-sha2.workspace = true
+# hmac 0.12 仍基于 digest 0.10；rsa-sha2 别名使用 0.11 供 RSA-OAEP 使用。
+sha2 = "0.10"
 socket2 = { version = "0.5", features = ["all"] }
 tempfile.workspace = true
 tokio.workspace = true
