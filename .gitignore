@@ -29,3 +29,4 @@ node_modules/
 
 # 发布/运维脚本（本机专用，不上传 GitHub）
 /dl-NiuDrop/
+/site-NiuDrop/
