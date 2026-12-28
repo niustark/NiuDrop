@@ -3311,7 +3311,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "niudrop"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3332,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "niudrop-huaweishare"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3354,7 +3354,7 @@ dependencies = [
 
 [[package]]
 name = "niudrop-installer"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "flate2",
  "serde_json",
@@ -3363,7 +3363,7 @@ dependencies = [
 
 [[package]]
 name = "niudrop-opposhare"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -3387,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "niudrop-xiaomi"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

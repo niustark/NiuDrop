@@ -181,7 +181,13 @@ fn kind_label(raw: Option<u64>) -> &'static str {
 }
 
 fn extract_peer(doc: &Value, host: Ipv4Addr) -> Option<Peer> {
-    if doc["wlanIp"].as_str()? != host.to_string() || doc["bType"].as_u64()? != 5 {
+    if doc["wlanIp"].as_str()? != host.to_string() {
+        return None;
+    }
+    // 华为电脑管家侧固定带 bType=5；荣耀 MagicOS 10（Magic7 Pro 实测）和其它
+    // 部分 HarmonyOS 版本完全省略该字段，却仍是同一套 CoAP 发现报文。
+    // 缺省按同类局域网广播处理，出现其它取值仍丢弃，避免把无关 CoAP 当设备。
+    if doc.get("bType").is_some_and(|value| value.as_u64() != Some(5)) {
         return None;
     }
     let kind = kind_label(doc["type"].as_u64());
@@ -309,6 +315,46 @@ mod tests {
         assert!(parse(&packet, PHONE, &NET).is_ok());
         assert!(parse(&packet, Ipv4Addr::new(192, 168, 50, 21), &NET).is_err());
         assert!(parse(&packet, Ipv4Addr::new(192, 168, 51, 20), &NET).is_err());
+    }
+
+    fn packet_with(body: &[u8]) -> Vec<u8> {
+        let mut datagram = vec![0x42, 0x02, 0x00, 0x00, 0x00, 0x00];
+        datagram.extend_from_slice(b"\xbd\x02device_discover\x11\x32\xff");
+        datagram.extend_from_slice(body);
+        datagram
+    }
+
+    /// 从荣耀 Magic7 Pro（MagicOS 10.0.0.150）抓到的真实发现报文：没有 bType 字段。
+    fn honor_record() -> Value {
+        json!({
+            "deviceId": "{\"UDID\":\"A1B2C3D4E5F6\"}",
+            "devicename": "荣耀 Magic7 Pro",
+            "type": 14,
+            "hicomversion": "192.168.50.20",
+            "mode": 1,
+            "deviceHash": "",
+            "serviceData": "appActive:false,ENSC:0,bcIpList:192.168.50.20,cScore:3,sleepModeInterval:9,EID:0,gId:8F,nId:8F3F1901639A4B5C,coapRandom:36398,deviceVersion:18,ipHash:341B0D1B,nScore:3,port:38790,coapType:1,isCloudConn:false,unLock:false,nType:0E,account:FA38B7",
+            "wlanIp": "192.168.50.20",
+            "capabilityBitmap": [58523716u64],
+            "coapUri": "coap://192.168.50.20/device_discover",
+        })
+    }
+
+    #[test]
+    fn honor_advertisement_without_btype_is_accepted() {
+        let packet = packet_with(&json(&honor_record()));
+        let parsed = parse(&packet, PHONE, &NET).expect("MagicOS 10 advert should parse");
+        assert_eq!(parsed.peer.kind, "phone");
+        assert_eq!(parsed.peer.port, 38790);
+        assert_eq!(parsed.peer.name, "荣耀 Magic7 Pro");
+    }
+
+    #[test]
+    fn foreign_btype_is_still_rejected() {
+        let mut record = honor_record();
+        record["bType"] = json!(7);
+        let packet = packet_with(&json(&record));
+        assert!(parse(&packet, PHONE, &NET).is_err());
     }
 
     #[test]

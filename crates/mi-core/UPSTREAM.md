@@ -21,6 +21,8 @@
 
 - 主机入站明文 `PeerPortRequest` 放行 + 重复请求密钥同步竞态修复（源自上游 v2.4.3；`session/actor/data.rs`、`logical.rs`、`channel.rs`、`sdk.rs`）
 - 接收端大文件稳定性修复：空闲 lane 首字节不再套 60 秒超时、lane 等待放宽至 135 秒、磁盘预检去掉单文件最大文件预留、已发布文件不因尾块错误回删、发布前按 manifest 做 SHA-256 校验（源自上游 v2.4.3～v2.5.0；`features/mishare/receive.rs`）
+- 接收端尾部稳定性修复：全部文件落盘并校验后，尾部 `end_receive` / 残留 lane 数据 / `TAG_COMPLETE` / 完成响应异常降级为告警日志；空闲 TCP lane 在帧间收到连接重置/中止/断开时静默退出该 lane（G-M1、G-M3，源自上游 v2.5.1；`features/mishare/receive.rs`）
+- 发送端 MiExpress 多 TCP lane 并发建连（`JoinSet`，配合现有 `TCP_NODELAY` 与 4 MiB 收发缓冲；源自上游 v2.5.1；`features/mishare/express.rs`）
 
 ## 后续可单独评估的上游修复（仅候选，未自动合并）
 
