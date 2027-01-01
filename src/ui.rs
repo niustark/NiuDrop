@@ -7,7 +7,7 @@ mod transfer;
 
 use crate::*;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, FontWeight, SharedString, WindowControlArea};
+use gpui::{div, px, FontWeight, SharedString, WindowControlArea};
 
 // ---------- 通用小部件 ----------
 
@@ -42,7 +42,7 @@ pub(crate) fn rail_item(id: (&'static str, usize), svg_data: &'static str, activ
         .justify_center()
         .rounded(px(10.))
         .cursor_pointer()
-        .when(active, |d| d.bg(rgb(0xf0f0f2)))
+        .when(active, |d| d.bg(rgb(SURFACE_HOVER)))
         .hover(|d| d.bg(rgb(0xf5f5f7)));
     let fg = if active { FG } else { 0x8a8a92 };
     base.child(nav_svg(svg_data, 18., fg))
@@ -53,9 +53,9 @@ pub(crate) fn rail_item(id: (&'static str, usize), svg_data: &'static str, activ
 }
 
 // 统一按钮色板：主按钮用品牌绿，次要按钮白底浅灰描边；不使用黑色强调色。
-const BTN_BORDER: u32 = 0xdedee3;
-const BTN_TEXT: u32 = 0x3a3a40;
-const BTN_HOVER: u32 = 0xf0f0f2;
+const BTN_BORDER: u32 = BORDER_SUBTLE;
+const BTN_TEXT: u32 = TEXT_BODY;
+const BTN_HOVER: u32 = SURFACE_HOVER;
 const BTN_ACTIVE: u32 = 0xe2e2e6;
 const BTN_PRIMARY_BG: u32 = 0x00c375;
 const BTN_PRIMARY_HOVER: u32 = 0x00b56b;
@@ -92,7 +92,7 @@ pub(crate) fn button_sized(
     match kind {
         ButtonKind::Primary => base
             .bg(rgb(BTN_PRIMARY_BG))
-            .text_color(rgb(WHITE))
+            .text_color(fixed_rgb(0xffffff))
             .hover(|s| s.bg(rgb(BTN_PRIMARY_HOVER)))
             .active(|s| s.bg(rgb(BTN_PRIMARY_ACTIVE))),
         ButtonKind::Secondary => base
@@ -136,7 +136,7 @@ pub(crate) fn icon_button(
         .hover(|s| s.bg(rgb(BTN_HOVER)))
         .active(|s| s.bg(rgb(BTN_ACTIVE)))
         .cursor_pointer()
-        .child(nav_svg(svg_data, icon_size, 0x4a4a52))
+        .child(nav_svg(svg_data, icon_size, TEXT_SOFT))
 }
 
 
@@ -145,7 +145,7 @@ pub(crate) fn toggle_switch(on: bool) -> impl IntoElement {
         .w(px(40.))
         .h(px(22.))
         .rounded_full()
-        .bg(rgb(if on { 0x00c375 } else { 0xd0d0d6 }))
+        .bg(rgb(if on { toggle_on() } else { 0xd0d0d6 }))
         .flex()
         .items_center()
         .child(
@@ -153,14 +153,14 @@ pub(crate) fn toggle_switch(on: bool) -> impl IntoElement {
                 .w(px(16.))
                 .h(px(16.))
                 .rounded_full()
-                .bg(rgb(WHITE))
+                .bg(fixed_rgb(0xffffff))
                 .ml(px(if on { 20. } else { 3. })),
         )
 }
 
 /// 分段控件：选中时淡灰底 + 深色文字，可附带类型图标
 pub(crate) fn segment(id: (&'static str, usize), text: &str, active: bool, icon: Option<(&'static str, u32)>) -> gpui::Stateful<gpui::Div> {
-    let fg = if active { PRIMARY } else { 0x6b6b73 };
+    let fg = if active { PRIMARY } else { TEXT_MUTED };
     let mut d = div()
         .id(id)
         .h(px(26.))
@@ -243,6 +243,13 @@ impl NiuDrop {
         cx.notify();
     }
 
+    pub(crate) fn toggle_dark_mode(&mut self, cx: &mut Context<Self>) {
+        self.settings.dark_mode = !self.settings.dark_mode;
+        theme::set_dark(self.settings.dark_mode);
+        save_settings(&self.settings);
+        cx.notify();
+    }
+
     pub(crate) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut row = div()
             .flex()
@@ -252,7 +259,7 @@ impl NiuDrop {
             .px(px(12.))
             .gap(px(8.))
             .border_b_1()
-            .border_color(rgb(0xf3f3f5));
+            .border_color(rgb(SURFACE_SUBTLE));
         if !self.rail_open {
             row = row.child(
                 div()
@@ -265,8 +272,8 @@ impl NiuDrop {
                     .justify_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .hover(|d| d.bg(rgb(0xf0f0f2)))
-                    .child(nav_svg(SVG_MENU, 17., 0x6f6f77))
+                    .hover(|d| d.bg(rgb(SURFACE_HOVER)))
+                    .child(nav_svg(SVG_MENU, 17., ICON_MUTED))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rail_open = true;
                         cx.notify();
@@ -287,7 +294,7 @@ impl NiuDrop {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.logo_click(cx);
             }))
-            .child(nav_svg(SVG_AIRDROP, 16., 0x3a3a40))
+            .child(nav_svg(SVG_AIRDROP, 16., TEXT_BODY))
             .child(
                 div()
                     .flex_none()
@@ -323,13 +330,34 @@ impl NiuDrop {
         row.child(brand).child(drag_area)
             .child(
                 div()
+                    .id("theme-toggle")
+                    .flex_none()
+                    .w(px(26.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(SURFACE_HOVER)))
+                    .child(nav_svg(
+                        if self.settings.dark_mode { SVG_SUN } else { SVG_MOON },
+                        15.,
+                        ICON_MUTED,
+                    ))
+                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                        this.toggle_dark_mode(cx);
+                    })),
+            )
+            .child(
+                div()
                     .id("win-close")
                     .flex_none()
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _ev, _window, cx| {
                         this.request_close(cx);
                     }))
-                    .child(nav_svg(SVG_CLOSE, 13., 0x6f6f77)),
+                    .child(nav_svg(SVG_CLOSE, 13., ICON_MUTED)),
             )
     }
 
@@ -344,9 +372,9 @@ impl NiuDrop {
             .pt(px(6.))
             .pb(px(10.))
             .gap(px(6.))
-            .bg(rgb(WHITE))
+            .bg(rgb(panel_bg()))
             .border_r_1()
-            .border_color(rgb(0xf3f3f5))
+            .border_color(rgb(SURFACE_SUBTLE))
             .child(
                 div()
                     .id("rail-toggle")
@@ -357,8 +385,8 @@ impl NiuDrop {
                     .justify_center()
                     .rounded(px(10.))
                     .cursor_pointer()
-                    .hover(|d| d.bg(rgb(0xf0f0f2)))
-                    .child(nav_svg(SVG_MENU, 18., 0x6f6f77))
+                    .hover(|d| d.bg(rgb(SURFACE_HOVER)))
+                    .child(nav_svg(SVG_MENU, 18., ICON_MUTED))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rail_open = false;
                         cx.notify();

@@ -88,14 +88,12 @@ impl NiuDrop {
                             .gap(px(10.))
                             .child(
                                 div()
-                                    .w(px(42.))
-                                    .h(px(42.))
-                                    .rounded(px(11.))
-                                    .bg(rgb(0x2c2c33))
+                                    .w(px(38.))
+                                    .h(px(38.))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(nav_svg(SVG_NIU_LOGO, 30., 0xffffff)),
+                                    .child(nav_svg(SVG_NIU_LOGO, 32., PRIMARY)),
                             )
                             .child(
                                 div()
@@ -161,7 +159,7 @@ impl NiuDrop {
                                                             .items_center()
                                                             .flex_none()
                                                             .text_size(px(12.))
-                                                            .text_color(rgb(0x3a3a40))
+                                                            .text_color(rgb(TEXT_BODY))
                                                             .child("自动检查更新"),
                                                     )
                                                     .child(
@@ -213,7 +211,7 @@ impl NiuDrop {
                             .child(
                                 div()
                                     .text_size(px(12.))
-                                    .text_color(rgb(0x2f8f6b))
+                                    .text_color(rgb(SUCCESS))
                                     .child(status_msg),
                             );
                         if has_new_update && upd_stage == 1 {
@@ -241,7 +239,7 @@ impl NiuDrop {
                                             .flex_grow(1.)
                                             .min_w_0()
                                             .text_size(px(11.5))
-                                            .text_color(rgb(0x1a73e8))
+                                            .text_color(rgb(LINK))
                                             .child(label),
                                     )
                                     .child(
@@ -317,7 +315,7 @@ impl NiuDrop {
                             block = block.child(
                                 div()
                                     .text_size(px(11.5))
-                                    .text_color(rgb(0xc0392b))
+                                    .text_color(rgb(DANGER))
                                     .child(upd_msg.clone()),
                             );
                         }
@@ -340,7 +338,7 @@ impl NiuDrop {
                                             .id("about-lanzou-link")
                                             .cursor_pointer()
                                             .text_size(px(11.5))
-                                            .text_color(rgb(0x1a73e8))
+                                            .text_color(rgb(LINK))
                                             .child(update_url.clone())
                                             .on_click(cx.listener(move |_, _, _, _| {
                                                 open_url(&update_url);
@@ -388,8 +386,8 @@ impl NiuDrop {
                             .px(px(14.))
                             .py(px(12.))
                             .border_b_1()
-                            .border_color(rgb(0xf3f3f5))
-                            .child(nav_svg(SVG_FEEDBACK, 20., 0x5a5a62))
+                            .border_color(rgb(SURFACE_SUBTLE))
+                            .child(nav_svg(SVG_FEEDBACK, 20., TEXT_SECONDARY))
                             .child(
                                 div()
                                     .flex()
@@ -428,7 +426,7 @@ impl NiuDrop {
                             .gap(px(10.))
                             .px(px(14.))
                             .py(px(12.))
-                            .child(icon("◷", 20., 0x5a5a62))
+                            .child(icon("◷", 20., TEXT_SECONDARY))
                             .child(
                                 div()
                                     .flex()
@@ -484,8 +482,8 @@ impl NiuDrop {
                             .px(px(14.))
                             .py(px(12.))
                             .border_b_1()
-                            .border_color(rgb(0xf3f3f5))
-                            .child(icon("▤", 20., 0x5a5a62))
+                            .border_color(rgb(SURFACE_SUBTLE))
+                            .child(icon("▤", 20., TEXT_SECONDARY))
                             .child(
                                 div()
                                     .flex()
@@ -509,8 +507,7 @@ impl NiuDrop {
                                             .text_color(rgb(MUTED))
                                             .w_full()
                                             .child("主程序与安装器：Apache-2.0")
-                                            .child("小米互传引擎 XiaoMiShare：MIT")
-                                            .child("华为分享 / 互传联盟引擎：GPL-3.0-only"),
+                                            .child("协议引擎：MIT / GPL-3.0-only（详见第三方许可声明）"),
                                     ),
                             )
                             .child(
@@ -532,7 +529,7 @@ impl NiuDrop {
                             .gap(px(10.))
                             .px(px(14.))
                             .py(px(12.))
-                            .child(icon("◈", 20., 0x5a5a62))
+                            .child(icon("◈", 20., TEXT_SECONDARY))
                             .child(
                                 div()
                                     .flex()

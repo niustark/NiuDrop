@@ -295,6 +295,7 @@ fn channel_header(module: u32) -> Header {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_app_message(
     job: &Job<'_>,
     stream: &mut TcpStream,

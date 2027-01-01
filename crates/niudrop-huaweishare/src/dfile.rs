@@ -160,7 +160,7 @@ fn decode_ids(payload: &[u8], count: usize) -> io::Result<Vec<u16>> {
     }
     let mut list = Vec::with_capacity(payload.len() / 2);
     let mut seen = HashSet::new();
-    for pair in payload.chunks_exact(2) {
+    for pair in payload.as_chunks::<2>().0 {
         let id = u16::from_be_bytes([pair[0], pair[1]]);
         if id == 0 || usize::from(id) > count || !seen.insert(id) {
             return Err(bad("DFile id list is out of range or repeated"));

@@ -22,9 +22,11 @@ impl NiuDrop {
         let hw_on = self.settings.huawei;
         let mi_on = self.settings.xiaomi;
         let op_on = self.settings.oppo;
+        let qs_on = self.settings.quickshare;
         let hw_status = self.hw_status.clone();
         let mi_status = self.mi_status.clone();
         let op_status = self.op_status.clone();
+        let qs_status = self.qs_status.clone();
         // 仅在开启 OPPO 互传时检测并提示短电脑名，未开启时不检测。
         let short_pc_name = if op_on { short_pc_name() } else { None };
         let ip = self.ip.map(|i| i.to_string()).unwrap_or_else(|| "无".into());
@@ -88,7 +90,7 @@ impl NiuDrop {
                                     .flex_none()
                                     .pr(px(8.))
                                     .text_size(px(11.))
-                                    .text_color(rgb(0x6b6b73))
+                                    .text_color(rgb(TEXT_MUTED))
                                     .whitespace_nowrap()
                                     .child(hw_status),
                             )
@@ -107,7 +109,7 @@ impl NiuDrop {
                         div()
                             .text_size(px(11.5))
                             .text_color(rgb(MUTED))
-                            .child("同一局域网；首次在华为分享里设为“所有人可见”"),
+                            .child("同一局域网；需 HarmonyOS 5.0 及以上 / 荣耀 MagicOS 10，首次设为“所有人可见”"),
                     ),
             )
             // 小米澎湃OS互联
@@ -139,7 +141,7 @@ impl NiuDrop {
                                     .flex_none()
                                     .pr(px(8.))
                                     .text_size(px(11.))
-                                    .text_color(rgb(0x6b6b73))
+                                    .text_color(rgb(TEXT_MUTED))
                                     .whitespace_nowrap()
                                     .child(mi_status),
                             )
@@ -163,7 +165,7 @@ impl NiuDrop {
                     .child(
                         div()
                             .text_size(px(12.))
-                            .text_color(if mi_signed { rgb(0x279968) } else if mi_logging { rgb(0x2a8a8a) } else { rgb(0x6b6b73) })
+                            .text_color(if mi_signed { rgb(0x279968) } else if mi_logging { rgb(0x2a8a8a) } else { rgb(TEXT_MUTED) })
                             .child(if mi_signed {
                                 format!("已登录 · 小米账号 {mi_account}")
                             } else if mi_logging {
@@ -289,7 +291,7 @@ impl NiuDrop {
                                     .flex_none()
                                     .pr(px(8.))
                                     .text_size(px(11.))
-                                    .text_color(rgb(0x6b6b73))
+                                    .text_color(rgb(TEXT_MUTED))
                                     .whitespace_nowrap()
                                     .child(op_status),
                             )
@@ -321,6 +323,57 @@ impl NiuDrop {
                                 )),
                         )
                     }),
+            )
+            // Quick Share
+            .child(
+                div()
+                    .w_full()
+                    .card_style()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .whitespace_nowrap()
+                                    .child("Quick Share（试验性）"),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .pr(px(8.))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .whitespace_nowrap()
+                                    .child(qs_status),
+                            )
+                            .child(
+                                div()
+                                    .id("sw-quickshare")
+                                    .cursor_pointer()
+                                    .child(toggle_switch(qs_on))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.settings.quickshare = !this.settings.quickshare;
+                                        this.apply_transfer_switches(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .child("同一局域网并打开蓝牙；安卓手机在 Quick Share 里选择本机，首次需在手机上确认"),
+                    ),
             );
 
         // 自动接收

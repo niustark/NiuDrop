@@ -99,7 +99,7 @@ fn strip_unsafe(raw: &str) -> String {
             cleaned.push(ch);
         }
     }
-    let trimmed = cleaned.trim_start().trim_end_matches(|c| c == '.' || c == ' ');
+    let trimmed = cleaned.trim_start().trim_end_matches(['.', ' ']);
     trimmed.to_owned()
 }
 

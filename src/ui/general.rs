@@ -4,29 +4,22 @@ use super::*;
 
 const CLOSE_ACTIONS: [(&str, &str); 3] = [
     ("ask", "每次询问"),
-    ("minimize", "最小化到系统托盘"),
-    ("exit", "直接退出程序"),
+    ("minimize", "最小化到托盘"),
+    ("exit", "直接退出"),
 ];
-
-fn close_action_label(v: &str) -> &'static str {
-    CLOSE_ACTIONS
-        .iter()
-        .find(|(k, _)| *k == v)
-        .map(|(_, l)| *l)
-        .unwrap_or("最小化到系统托盘")
-}
 
 impl NiuDrop {
     pub(crate) fn general_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let icon_choice = self.settings.device_icon.clone();
         let drag_float = self.settings.drag_float;
+        let float_style = self.settings.float_style.clone();
+        let float_sound = self.settings.float_sound;
         let edge_now = self.settings.dock_edge.clone();
         let defaults = self.settings.default_devices.clone();
         let folder_display = self.folder_edit.read(cx).text.clone();
                 let start_with_windows = self.settings.start_with_windows;
         let start_hidden = self.settings.start_hidden;
         let close_action = self.settings.close_action.clone();
-        let close_open = self.close_menu_open;
 
         // 可添加的默认发送设备：已发现且尚未加入默认列表的
         let available: Vec<(String, String)> = self
@@ -158,41 +151,33 @@ impl NiuDrop {
                 ),
         );
 
-        // 关闭窗口动作：与截图一致的下拉选择交互
-        let mut close_opts: Vec<gpui::AnyElement> = Vec::new();
-        if close_open {
-            for (idx, (val, label)) in CLOSE_ACTIONS.iter().enumerate() {
-                let val = *val;
-                let selected = close_action == val;
-                let mut row = div()
-                    .id(("close-action-opt", idx))
-                    .cursor_pointer()
-                    .w_full()
-                    .h(px(32.))
-                    .px(px(10.))
-                    .rounded(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.5))
-                    .text_color(rgb(if selected { 0x2f8f6b } else { 0x3a3a40 }))
-                    .when(selected, |d| d.bg(rgb(0xeaf6f0)).font_weight(FontWeight::MEDIUM))
-                    .hover(|d| d.bg(rgb(0xf3f3f6)))
-                    .child(div().flex_grow(1.).child(*label));
-                if selected {
-                    row = row.child(div().flex_none().text_color(rgb(0x2f8f6b)).child("✓"));
-                }
-                row = row.on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings.close_action = val.to_string();
-                    save_settings(&this.settings);
-                    this.close_menu_open = false;
-                    cx.notify();
-                }));
-                close_opts.push(row.into_any_element());
-            }
+        // 关闭窗口动作：三档分段选择
+        let mut close_seg = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .gap(px(2.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .bg(rgb(WHITE))
+            .p(px(2.));
+        for (idx, (val, label)) in CLOSE_ACTIONS.iter().enumerate() {
+            let val = *val;
+            let active = close_action == val;
+            close_seg = close_seg.child(
+                segment(("close-action-opt", idx), label, active, None).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.settings.close_action = val.to_string();
+                        save_settings(&this.settings);
+                        #[cfg(windows)]
+                        tray::set_close_action(val);
+                        cx.notify();
+                    },
+                )),
+            );
         }
-        let mut close_card = div()
+        let close_card = div()
             .w_full()
             .rounded(px(12.))
             .border_1()
@@ -200,85 +185,29 @@ impl NiuDrop {
             .px(px(14.))
             .py(px(12.))
             .flex()
-            .flex_col()
-            .gap(px(6.))
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
             .child(
                 div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(FG))
-                                    .child("关闭窗口动作"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(rgb(MUTED))
-                                    .child("点击窗口右上角 × 按钮时的操作"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("close-action-select")
-                            .flex_none()
-                            .min_w(px(164.))
-                            .h(px(34.))
-                            .px(px(10.))
-                            .rounded(px(10.))
-                            .border_1()
-                            .border_color(rgb(if close_open { 0x5ed6a6 } else { 0xdedee3 }))
-                            .bg(rgb(WHITE))
-                            .cursor_pointer()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .flex_grow(1.)
-                                    .text_size(px(12.5))
-                                    .text_color(rgb(FG))
-                                    .child(close_action_label(&close_action)),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
-                                    .child(if close_open { "▴" } else { "▾" }),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_menu_open = !this.close_menu_open;
-                                cx.notify();
-                            })),
-                    ),
-            );
-        if close_open {
-            close_card = close_card.child(
-                div()
-                    .w_full()
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(rgb(0xe5e5ea))
-                    .bg(rgb(WHITE))
-                    .p(px(4.))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .children(close_opts),
-            );
-        }
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(FG))
+                            .child("关闭窗口动作"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .child("点击窗口右上角 × 按钮时的操作"),
+                    ),
+            )
+            .child(close_seg);
         col = col.child(close_card);
 
         col = col.child(
@@ -302,7 +231,7 @@ impl NiuDrop {
                         .child(
                             div()
                                 .text_size(px(12.5))
-                                .text_color(rgb(0x3a3a40))
+                                .text_color(rgb(TEXT_BODY))
                                 .child("本机名称（显示在对方列表里）"),
                         )
                         .when(show_saved, |row| {
@@ -310,7 +239,7 @@ impl NiuDrop {
                                 div()
                                     .flex_none()
                                     .text_size(px(12.))
-                                    .text_color(rgb(0x2f8f6b))
+                                    .text_color(rgb(SUCCESS))
                                     .child("已保存"),
                             )
                         }),
@@ -343,6 +272,7 @@ impl NiuDrop {
                                     this.stop_huawei();
                                     this.stop_xiaomi();
                                     this.stop_oppo();
+                                    this.stop_quickshare();
                                     this.apply_transfer_switches(cx);
                                     this.saved_at = Some(std::time::Instant::now());
                                     this.notice = "设置已保存".into();
@@ -355,13 +285,13 @@ impl NiuDrop {
                         .w_full()
                         .text_size(px(11.))
                         .text_color(rgb(MUTED))
-                        .child("澎湃OS 小米互传分享面板固定显示“我的笔记本”；自定义名称对华为分享、OPPO 互传生效。"),
+                        .child("澎湃OS 小米互传分享面板固定显示“我的笔记本”；自定义名称对华为分享、OPPO 互传、Quick Share 生效。"),
                 )
                 .child(
                     div()
                         .w_full()
                         .border_t_1()
-                        .border_color(rgb(0xf0f0f2)),
+                        .border_color(rgb(SURFACE_HOVER)),
                 )
                 .child(
                     div()
@@ -405,7 +335,7 @@ impl NiuDrop {
                         )
                         .child(
                             chip_button(("browsefolder", 2), "更改...")
-                                .hover(|s| s.bg(rgb(0xf0f0f2)))
+                                .hover(|s| s.bg(rgb(SURFACE_HOVER)))
                                 .active(|s| s.bg(rgb(0xe2e2e6)))
                                 .on_click(cx.listener(|this, _, _, _cx| {
                                     #[cfg(windows)]
@@ -425,13 +355,13 @@ impl NiuDrop {
             .gap(px(2.))
             .rounded(px(8.))
             .border_1()
-            .border_color(rgb(0xdedee3))
+            .border_color(rgb(BORDER_SUBTLE))
             .bg(rgb(WHITE))
             .p(px(2.));
         for (i, (key, label, ic)) in [
             ("auto", "自动", None),
-            ("desktop", "台式机", Some(("desktop", 0x6b6b73))),
-            ("laptop", "笔记本", Some(("laptop", 0x6b6b73))),
+            ("desktop", "台式机", Some(("desktop", TEXT_MUTED))),
+            ("laptop", "笔记本", Some(("laptop", TEXT_MUTED))),
         ]
         .into_iter()
         .enumerate()
@@ -516,13 +446,113 @@ impl NiuDrop {
                     ),
             );
         if drag_float {
+            // 悬浮窗样式：传送门 / 长条悬浮窗
+            let mut style_seg = div()
+                .flex()
+                .flex_none()
+                .flex_row()
+                .gap(px(2.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .bg(rgb(0xfafafb))
+                .p(px(2.));
+            for (i, (val, label)) in [("portal", "传送门"), ("bar", "长条悬浮窗")]
+                .into_iter()
+                .enumerate()
+            {
+                let active = float_style == val;
+                style_seg = style_seg.child(segment(("fs", i), label, active, None).on_click(
+                    cx.listener(move |this, _, _window, cx| {
+                        if this.settings.float_style != val {
+                            this.settings.float_style = val.to_string();
+                            save_settings(&this.settings);
+                            this.float_preview_at = Some(std::time::Instant::now());
+                            cx.notify();
+                        }
+                    }),
+                ));
+            }
+            float_col = float_col.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_grow(1.)
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(TEXT_BODY))
+                                    .child("悬浮窗样式"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(MUTED))
+                                    .w_full()
+                                    .child("传送门：圆形进度光环，传输时外圈喷火花、内圈涡轮随进度开合。"),
+                            ),
+                    )
+                    .child(style_seg),
+            );
+            // 传送门传输音效开关
+            let sfx_on = float_sound;
+            float_col = float_col.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_grow(1.)
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(TEXT_BODY))
+                                    .child("传送门传输音效"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(MUTED))
+                                    .w_full()
+                                    .child("使用传送门悬浮窗时，传输过程中循环播放火花音效，传输完成后停止。"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("sw-float-sound")
+                            .cursor_pointer()
+                            .child(toggle_switch(sfx_on))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings.float_sound = !this.settings.float_sound;
+                                save_settings(&this.settings);
+                                if !this.settings.float_sound {
+                                    crate::sound::set_spark_loop(false);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
             let mut edges = div()
                 .flex()
                 .flex_row()
                 .gap(px(2.))
                 .rounded(px(8.))
                 .border_1()
-                .border_color(rgb(0xdedee3))
+                .border_color(rgb(BORDER_SUBTLE))
                 .bg(rgb(0xfafafb))
                 .p(px(2.));
             for (i, (side, label)) in [("left", "左侧"), ("right", "右侧"), ("top", "顶部"), ("bottom", "底部")]
@@ -556,7 +586,7 @@ impl NiuDrop {
                             .child(
                                 div()
                                     .text_size(px(12.5))
-                                    .text_color(rgb(0x3a3a40))
+                                    .text_color(rgb(TEXT_BODY))
                                     .child("默认停靠位置"),
                             )
                             .child(
@@ -646,16 +676,7 @@ impl NiuDrop {
         let default_id = defaults.first().cloned();
         let default_peer = default_id.as_ref().and_then(|id| {
             self.peers.iter().find(|p| &p.id == id).map(|p| {
-                (
-                    p.name.clone(),
-                    if p.proto == "huawei" {
-                        "华为分享"
-                    } else if p.proto == "oppo" {
-                        "互传联盟"
-                    } else {
-                        "小米互传"
-                    },
-                )
+                (p.name.clone(), protocol::label_or_unknown(p.proto))
             })
         });
         let avail_for_select = avail_ids.clone();
@@ -691,6 +712,7 @@ impl NiuDrop {
                 None if id.starts_with("hw:") => ("华为设备（当前离线）".to_string(), String::new()),
                 None if id.starts_with("mlx:") => ("小米设备（当前离线）".to_string(), String::new()),
                 None if id.starts_with("mta11:") || id.starts_with("ble:") => ("OPPO / 一加 / 真我设备（当前离线）".to_string(), String::new()),
+                None if id.starts_with("qs:") => ("Quick Share 设备（当前离线）".to_string(), String::new()),
                 None => ("默认设备（当前离线）".to_string(), String::new()),
             };
             let rm = id.clone();
@@ -714,14 +736,14 @@ impl NiuDrop {
                             .w(px(24.))
                             .h(px(24.))
                             .rounded_full()
-                            .bg(rgb(PRIMARY))
+                            .bg(rgb(primary_fill()))
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(rgb(WHITE))
+                                    .text_color(fixed_rgb(0xffffff))
                                     .child("★"),
                             ),
                     )
@@ -805,10 +827,10 @@ impl NiuDrop {
                     .gap(px(6.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(rgb(0xdedee3))
+                    .border_color(rgb(BORDER_SUBTLE))
                     .bg(rgb(WHITE))
                     .text_size(px(12.))
-                    .text_color(rgb(if has_avail { 0x3a3a40 } else { 0xa0a0a8 }))
+                    .text_color(rgb(if has_avail { TEXT_BODY } else { 0xa0a0a8 }))
                     .when(has_avail, |d| d.cursor_pointer())
                     .child(
                         div()

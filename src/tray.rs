@@ -274,8 +274,8 @@
         DIALOG_OPEN.load(Ordering::SeqCst)
     }
 
-    /// 弹出托盘气泡提醒：反馈已处理完成。点击气泡后由主线程打开对应反馈详情。
-    pub fn notify_feedback_resolved(id: i64, title: &str, body: &str) {
+    /// 弹出托盘气泡提醒。点击气泡后由主线程打开对应反馈详情。
+    fn show_feedback_balloon(id: i64, title: &str, body: &str) {
         BALLOON_FEEDBACK_ID.store(id, Ordering::SeqCst);
         let h = TRAY_HWND.load(Ordering::SeqCst);
         if h == 0 {
@@ -298,6 +298,16 @@
             }
             Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
+    }
+
+    /// 反馈已处理完成的气泡提醒
+    pub fn notify_feedback_resolved(id: i64, title: &str, body: &str) {
+        show_feedback_balloon(id, title, body);
+    }
+
+    /// 开发者回复反馈的气泡提醒
+    pub fn notify_feedback_reply(id: i64, title: &str, body: &str) {
+        show_feedback_balloon(id, title, body);
     }
 
     /// 主线程取出“点击通知后待打开的反馈 id”
@@ -469,11 +479,11 @@
             // 跨屏移动可能触发 WM_DPICHANGED，由 GPUI 按目标屏 DPI 再调整一次；
             // 这里核对实际尺寸/位置后补一次，保证精确落在目标屏记忆的几何上。
             let mut wr2: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd, &mut wr2) != 0 {
-                if wr2.left != x
+            if GetWindowRect(hwnd, &mut wr2) != 0
+                && (wr2.left != x
                     || wr2.top != y
                     || (wr2.right - wr2.left) != w
-                    || (wr2.bottom - wr2.top) != h
+                    || (wr2.bottom - wr2.top) != h)
                 {
                     SetWindowPos(
                         hwnd,
@@ -485,7 +495,6 @@
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
-            }
         }
     }
 

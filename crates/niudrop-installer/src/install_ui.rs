@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 安装流程专用向导对话框；仅 NiuDrop-Setup 引入。
 
-use std::ffi::OsStr;
 use std::mem::size_of;
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows::core::{BOOL, PCWSTR};
@@ -15,11 +13,9 @@ use windows::Win32::UI::Controls::{
     TDF_VERIFICATION_FLAG_CHECKED, TD_INFORMATION_ICON,
 };
 
-const BTN_CANCEL: i32 = 2;
+use crate::util::wide;
 
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-}
+const BTN_CANCEL: i32 = 2;
 
 pub enum InstallAction {
     Install { desktop: bool },

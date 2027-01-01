@@ -129,8 +129,40 @@ pub(crate) fn wav_bytes() -> Vec<u8> {
     out
 }
 
+/// 传送门传输音效（裁掉开头静音的火花声，时长 4.29 秒，音量 82%）
+const SPARK_WAV: &[u8] = include_bytes!("../assets/spark.wav");
+
+static SPARK_LOOPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 同步传送门传输音效：on=true 时循环播放，on=false 时停止。
+/// 只在状态切换时调用系统播放/停止，重复调用不会重播或打断其他提示音。
+pub(crate) fn set_spark_loop(on: bool) {
+    let was = SPARK_LOOPING.swap(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(windows)]
+    unsafe {
+        if on && !was {
+            // SND_ASYNC | SND_NODEFAULT | SND_MEMORY | SND_LOOP
+            windows_sys::Win32::Media::Audio::PlaySoundW(
+                SPARK_WAV.as_ptr() as *const u16,
+                std::ptr::null_mut(),
+                0x0001 | 0x0002 | 0x0004 | 0x0008,
+            );
+        } else if !on && was {
+            windows_sys::Win32::Media::Audio::PlaySoundW(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                0,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (on, was);
+}
+
 /// 播放提示音：直接用内存中的 WAV 播放，不落盘、不阻塞界面
 pub(crate) fn play() {
+    // PlaySound 同一时间只能播一段：先停掉传送门循环音效，避免完成提示音被随后停掉
+    set_spark_loop(false);
     static WAV: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let wav: &'static [u8] = WAV.get_or_init(wav_bytes);
     std::thread::spawn(move || unsafe {

@@ -657,7 +657,7 @@ fn wait_for_scan(
         if left == 0 {
             return Err("登录二维码已过期，请重新点击扫码登录".into());
         }
-        let budget = left.min(50).max(1).to_string();
+        let budget = left.clamp(1, 50).to_string();
         let out = curl(&[
             "-sS",
             "-L",
@@ -733,11 +733,10 @@ fn sign_in_session(
     );
 
     let approved = wait_for_scan(&jar, &poll_url, lifetime, epoch)?;
-    if let Some(code) = approved.get("code").and_then(Value::as_i64) {
-        if code != 0 {
+    if let Some(code) = approved.get("code").and_then(Value::as_i64)
+        && code != 0 {
             return Err("手机端未同意登录".into());
         }
-    }
     let location = required_text(&approved, "location")?;
     complete_callback(&jar, &location)?;
 

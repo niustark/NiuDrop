@@ -499,7 +499,9 @@ impl DataSockets {
         let first_error = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
         let mut lanes = Vec::with_capacity(sockets.len());
         for mut socket in sockets {
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<LaneMsg>(16);
+            // 每条通道只预缓冲 4 个 1MB 分片：既保证多通道并发吞吐，
+            // 又避免几十 MB 数据一次性塞进队列让发送进度瞬间冲到 100%。
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<LaneMsg>(4);
             let cipher_c = cipher.clone();
             let failed_c = failed.clone();
             let err_c = first_error.clone();

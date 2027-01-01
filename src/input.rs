@@ -3,6 +3,7 @@
 //! 默认单行；多行模式支持换行、按内容自适应高度，超过最大行数后滚动。
 
 use gpui::{prelude::*, *};
+use crate::theme::{rgb, input_bg};
 use std::ops::Range;
 
 const INK: u32 = 0x1b1b1f;
@@ -35,10 +36,12 @@ pub struct Edit {
 impl Edit {
     pub fn make(cx: &mut App, initial: String) -> Entity<Self> {
         cx.new(|cx| {
-            let mut field = Self::default();
-            field.text = initial;
-            field.max_lines = 1;
-            field.focus = Some(cx.focus_handle());
+            let mut field = Self {
+                text: initial,
+                max_lines: 1,
+                focus: Some(cx.focus_handle()),
+                ..Self::default()
+            };
             let end = field.units_len();
             field.tail = end;
             field.head = end;
@@ -48,11 +51,13 @@ impl Edit {
 
     pub fn make_multiline(cx: &mut App, initial: String, max_lines: usize) -> Entity<Self> {
         cx.new(|cx| {
-            let mut field = Self::default();
-            field.text = initial;
-            field.multiline = true;
-            field.max_lines = max_lines.max(1);
-            field.focus = Some(cx.focus_handle());
+            let mut field = Self {
+                text: initial,
+                multiline: true,
+                max_lines: max_lines.max(1),
+                focus: Some(cx.focus_handle()),
+                ..Self::default()
+            };
             let end = field.units_len();
             field.tail = end;
             field.head = end;
@@ -240,6 +245,14 @@ impl Edit {
             return None;
         }
         Some(self.text[self.byte_of(range.start)..self.byte_of(range.end)].to_owned())
+    }
+
+    /// Windows IME 的组合文本更新会传 `range = None`；此时必须替换上一次的组合区间，
+    /// 否则每输一个拼音字母都会追加到旧组合文本后面，形成重复字母堆积。
+    fn replacement_span(&self, range: Option<Range<usize>>) -> Range<usize> {
+        range
+            .or_else(|| self.preedit.clone())
+            .unwrap_or_else(|| self.normalized())
     }
 
     fn insert_clipboard(&mut self, cx: &mut Context<Self>) {
@@ -439,7 +452,7 @@ impl Edit {
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(if focused { EDGE_FOCUSED } else { EDGE_IDLE }))
-            .bg(rgb(0xffffff))
+            .bg(rgb(input_bg()))
             .font_family("Microsoft YaHei UI")
             .track_focus(&handle)
             .cursor_text()
@@ -592,7 +605,7 @@ impl Edit {
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(if focused { EDGE_FOCUSED } else { EDGE_IDLE }))
-            .bg(rgb(0xffffff))
+            .bg(rgb(input_bg()))
             .font_family("Microsoft YaHei UI")
             .track_focus(&handle)
             .cursor_text()
@@ -734,7 +747,7 @@ impl EntityInputHandler for Edit {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let span = range.unwrap_or_else(|| self.normalized());
+        let span = self.replacement_span(range);
         self.splice(span, text);
         self.preedit = None;
         cx.notify();
@@ -748,7 +761,7 @@ impl EntityInputHandler for Edit {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let span = range.unwrap_or_else(|| self.normalized());
+        let span = self.replacement_span(range);
         let inserted = self.splice(span, text);
         self.preedit = if text.is_empty() {
             None
@@ -782,5 +795,25 @@ impl EntityInputHandler for Edit {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         Some(self.head)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Edit;
+
+    #[test]
+    fn ime_composition_replaces_previous_preedit_when_range_is_none() {
+        let mut edit = Edit::default();
+        for text in ["n", "ni", "nih"] {
+            let span = edit.replacement_span(None);
+            let inserted = edit.splice(span, text);
+            edit.preedit = Some(inserted);
+        }
+        assert_eq!(edit.text, "nih");
+        let span = edit.replacement_span(None);
+        edit.splice(span, "你好");
+        edit.preedit = None;
+        assert_eq!(edit.text, "你好");
     }
 }

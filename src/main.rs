@@ -7,7 +7,11 @@ mod floatwin;
 mod icons;
 mod input;
 mod ipc;
+mod net;
+mod portal_fx;
+mod protocol;
 mod sound;
+mod theme;
 #[cfg(windows)]
 mod tray;
 mod ui;
@@ -19,8 +23,14 @@ mod xiaomi_login;
 pub(crate) use dock::{dock_edge, monitor_work_area};
 pub(crate) use icons::*;
 use ipc::{spawn_worker, worker_exe};
-use ui::*;
 use input::Edit;
+pub(crate) use theme::{
+    fixed_rgb, modal_overlay, panel_bg, primary_fill, rgb, toggle_on, window_bg, BORDER_SUBTLE,
+    DANGER, ICON_MUTED, LINK, SUCCESS, SUCCESS_BG, SUCCESS_BRIGHT, SURFACE_HOVER,
+    SURFACE_NEUTRAL, SURFACE_SOFT, SURFACE_SUBTLE, TEXT_BODY, TEXT_MUTED, TEXT_SECONDARY,
+    TEXT_SECONDARY_ALT, TEXT_SOFT,
+};
+use ui::*;
 use win_util::wide;
 pub(crate) use updater::{
     fetch_latest_update, send_update_event, spawn_update_check, update_info_from_event, version_gt,
@@ -29,7 +39,7 @@ pub(crate) use updater::{
 
 use gpui::prelude::*;
 use gpui::{
-    div, img, px, rgba, rgb, size, App,
+    div, img, px, size, App,
     Bounds, Context, ExternalPaths, FontWeight, Image, ImageFormat, Render,
     Window, WindowBounds, WindowKind, WindowOptions,
 };
@@ -55,19 +65,18 @@ const PRIMARY: u32 = 0x2c2c33;
 const LANZOU_URL: &str = "https://niustark.lanzoue.com/b00b65kdvi";
 const LANZOU_CODE: &str = "9527";
 
-/// 雷达扫描动画起点（由主窗口轮询定时器按 30fps 驱动重绘）
-static RADAR_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-
-
 const TAG_HW: u8 = 1;
 const TAG_MI: u8 = 2;
 const TAG_OP: u8 = 3;
+const TAG_QS: u8 = 4;
 
-fn tag_proto(tag: u8) -> &'static str {
+fn tag_proto(tag: u8) -> Option<&'static str> {
     match tag {
-        TAG_HW => "huawei",
-        TAG_MI => "xiaomi",
-        _ => "oppo",
+        TAG_HW => Some(protocol::HUAWEI),
+        TAG_MI => Some(protocol::XIAOMI),
+        TAG_OP => Some(protocol::OPPO),
+        TAG_QS => Some(protocol::QUICKSHARE),
+        _ => None,
     }
 }
 
@@ -101,10 +110,15 @@ struct Settings {
     huawei: bool,
     xiaomi: bool,
     oppo: bool,
+    quickshare: bool,
     /// 本机图标：auto | desktop | laptop
     device_icon: String,
     /// 拖动文件时显示悬浮窗
     drag_float: bool,
+    /// 悬浮窗样式：portal（传送门） | bar（长条悬浮窗）
+    float_style: String,
+    /// 传送门传输过程中的循环音效
+    float_sound: bool,
     /// 默认停靠位置：right | left | top | bottom
     dock_edge: String,
     /// 默认发送设备（peer id 列表）
@@ -125,6 +139,8 @@ struct Settings {
     auto_update: bool,
     /// 关闭主窗口动作：ask | minimize | exit
     close_action: String,
+    /// 暗色模式
+    dark_mode: bool,
     /// 主窗口上次关闭时的位置与尺寸（物理像素：[x, y, w, h]）
     window_geom: Option<[i32; 4]>,
 }
@@ -173,8 +189,11 @@ impl Default for Settings {
             huawei: true,
             xiaomi: true,
             oppo: false,
+            quickshare: false,
             device_icon: "auto".into(),
             drag_float: true,
+            float_style: "portal".into(),
+            float_sound: true,
             dock_edge: "right".into(),
             default_devices: Vec::new(),
             auto_accept: "off".into(),
@@ -185,6 +204,7 @@ impl Default for Settings {
             start_hidden: false,
             auto_update: true,
             close_action: "minimize".into(),
+            dark_mode: false,
             window_geom: None,
         }
     }
@@ -195,7 +215,7 @@ struct PeerInfo {
     id: String,
     name: String,
     model: String,
-    proto: &'static str, // "huawei" | "xiaomi" | "oppo"
+    proto: &'static str, // "huawei" | "xiaomi" | "oppo" | "quickshare"
 }
 
 #[derive(Clone)]
@@ -215,7 +235,7 @@ struct Incoming {
     done: u64,
     count: usize,
     state: u8, // 0 = 等待确认, 1 = 已接受/传输中
-    proto: &'static str, // "huawei" | "xiaomi" | "oppo"，来自发起 asked 事件的 worker
+    proto: &'static str, // "huawei" | "xiaomi" | "oppo" | "quickshare"，来自发起 asked 事件的 worker
     speed: f64,
     sample: Option<(u64, std::time::Instant)>,
 }
@@ -340,11 +360,10 @@ fn migrate_settings_to_data() {
     if target.is_file() {
         // data 目录里已有 NiuDrop 配置，根目录旧文件让位即可。
         let _ = std::fs::remove_file(&legacy);
-    } else if std::fs::rename(&legacy, &target).is_err() {
-        if std::fs::copy(&legacy, &target).is_ok() {
+    } else if std::fs::rename(&legacy, &target).is_err()
+        && std::fs::copy(&legacy, &target).is_ok() {
             let _ = std::fs::remove_file(&legacy);
         }
-    }
 }
 
 fn load_settings() -> Settings {
@@ -364,11 +383,10 @@ fn load_settings() -> Settings {
         s.auto_accept = "off".into();
     }
     // 默认发送设备只保留一个：多选时取最近设置的那一个
-    if s.default_devices.len() > 1 {
-        if let Some(last) = s.default_devices.last().cloned() {
+    if s.default_devices.len() > 1
+        && let Some(last) = s.default_devices.last().cloned() {
             s.default_devices = vec![last];
         }
-    }
     if !matches!(s.close_action.as_str(), "ask" | "minimize" | "exit") {
         s.close_action = "minimize".into();
     }
@@ -446,13 +464,8 @@ fn pick_folder_async(owner: isize, tx: Sender<(u8, Value)>) {
             BIF_EDITBOX, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, ILFree,
             SHBrowseForFolderW, SHGetPathFromIDListW,
         };
-        #[link(name = "ole32")]
-        unsafe extern "system" {
-            fn CoInitializeEx(pv_reserved: *const core::ffi::c_void, co_init: u32) -> i32;
-            fn CoUninitialize();
-        }
-        let hr = CoInitializeEx(std::ptr::null(), 0x2);
-        let title: Vec<u16> = "选择接收文件夹".encode_utf16().chain(std::iter::once(0)).collect();
+        let _com = win_util::ComSta::init();
+        let title = wide("选择接收文件夹");
         let mut display = [0u16; 260];
         let mut bi: BROWSEINFOW = std::mem::zeroed();
         bi.hwndOwner = owner as windows_sys::Win32::Foundation::HWND;
@@ -473,9 +486,6 @@ fn pick_folder_async(owner: isize, tx: Sender<(u8, Value)>) {
                 String::from_utf16_lossy(&buf[..len])
             }
         };
-        if hr >= 0 {
-            CoUninitialize();
-        }
         let _ = tx.send((0, json!({"event": "folder_picked", "path": result})));
     });
 }
@@ -513,12 +523,15 @@ struct NiuDrop {
     hw_status: String,
     mi_status: String,
     op_status: String,
+    qs_status: String,
     hw_child: Option<Child>,
     hw_in: Option<ChildStdin>,
     mi_child: Option<Child>,
     mi_in: Option<ChildStdin>,
     op_child: Option<Child>,
     op_in: Option<ChildStdin>,
+    qs_child: Option<Child>,
+    qs_in: Option<ChildStdin>,
     rx: Receiver<(u8, Value)>,
     tx: Sender<(u8, Value)>,
     name_edit: gpui::Entity<Edit>,
@@ -552,6 +565,7 @@ struct NiuDrop {
     hw_last_try: Option<std::time::Instant>,
     mi_last_try: Option<std::time::Instant>,
     op_last_try: Option<std::time::Instant>,
+    qs_last_try: Option<std::time::Instant>,
     mi_logging_in: bool,
     mi_qr: Option<std::sync::Arc<Image>>,
     mi_error: String,
@@ -574,8 +588,6 @@ struct NiuDrop {
     float_preview_at: Option<std::time::Instant>,
     /// 询问关闭方式的小弹窗是否显示
     close_prompt: bool,
-    /// 常规页“关闭窗口动作”下拉是否展开
-    close_menu_open: bool,
     /// 应用内反馈状态
     fb_store: feedback::FeedbackStore,
     /// 0 关闭 / 1 填写反馈 / 2 我的反馈 / 3 反馈详情
@@ -598,6 +610,8 @@ struct NiuDrop {
     /// 后台轮询反馈是否“处理完成”的计时与在途标记（2 分钟一次）
     fb_poll_last: Option<std::time::Instant>,
     fb_poll_pending: bool,
+    /// 已向服务端上报过已读的回执：feedback_id -> 已上报的最后一条管理员回复 ID
+    fb_read_sent: std::collections::HashMap<i64, i64>,
     /// 彩蛋：连点标题栏 NiuDrop 7 下的计数、上次点击时间与虚拟设备开关
     logo_clicks: u8,
     logo_click_last: Option<std::time::Instant>,
@@ -724,10 +738,16 @@ fn stop_worker(
 
 impl NiuDrop {
     fn cmd_to(&mut self, proto: &str, v: Value) {
-        let slot = match proto {
-            "huawei" => self.hw_in.as_mut(),
-            "xiaomi" => self.mi_in.as_mut(),
-            _ => self.op_in.as_mut(),
+        let slot = if proto == protocol::HUAWEI {
+            self.hw_in.as_mut()
+        } else if proto == protocol::XIAOMI {
+            self.mi_in.as_mut()
+        } else if proto == protocol::QUICKSHARE {
+            self.qs_in.as_mut()
+        } else if proto == protocol::OPPO {
+            self.op_in.as_mut()
+        } else {
+            return;
         };
         if let Some(w) = slot {
             let _ = writeln!(w, "{v}");
@@ -747,6 +767,10 @@ impl NiuDrop {
         stop_worker(&mut self.op_in, &mut self.op_child);
     }
 
+    fn stop_quickshare(&mut self) {
+        stop_worker(&mut self.qs_in, &mut self.qs_child);
+    }
+
     /// 开机自启时系统网络可能还没就绪；运行期间 DHCP / 网卡切换也会更换 IPv4。
     /// 发现地址变化后重启互传 worker，避免它们一直绑在旧地址或 0.0.0.0 上。
     fn sync_local_ip(&mut self, cx: &mut Context<Self>) {
@@ -761,9 +785,11 @@ impl NiuDrop {
         self.stop_huawei();
         self.stop_xiaomi();
         self.stop_oppo();
+        self.stop_quickshare();
         self.hw_last_try = None;
         self.mi_last_try = None;
         self.op_last_try = None;
+        self.qs_last_try = None;
         cx.notify();
     }
 
@@ -795,9 +821,9 @@ impl NiuDrop {
                 self.hw_child = Some(c);
                 self.hw_in = Some(w);
                 let cfg = json!({"do":"config","values":{"discoverable": true}});
-                self.cmd_to("huawei", cfg);
-                self.cmd_to("huawei", json!({"do":"look","on":true}));
-                self.hw_status = "运行中（UDP 5684 / TCP 38791）".into();
+                self.cmd_to(protocol::HUAWEI, cfg);
+                self.cmd_to(protocol::HUAWEI, json!({"do":"look","on":true}));
+                self.hw_status = "运行中（UDP 5684）".into();
             }
             Err(e) => self.hw_status = format!("启动失败: {e}"),
         }
@@ -870,11 +896,44 @@ impl NiuDrop {
                 self.op_child = Some(c);
                 self.op_in = Some(w);
                 let cfg = json!({"do":"config","values":{"discoverable": true}});
-                self.cmd_to("oppo", cfg);
-                self.cmd_to("oppo", json!({"do":"look","on":true}));
+                self.cmd_to(protocol::OPPO, cfg);
+                self.cmd_to(protocol::OPPO, json!({"do":"look","on":true}));
                 self.op_status = "运行中".into();
             }
             Err(e) => self.op_status = format!("启动失败: {e}"),
+        }
+        cx.notify();
+    }
+
+    fn start_quickshare(&mut self, cx: &mut Context<Self>) {
+        self.stop_quickshare();
+        self.qs_last_try = Some(std::time::Instant::now());
+        let Some(ip) = self.ip else {
+            self.qs_status = "未找到局域网 IPv4 地址".into();
+            return;
+        };
+        let exe = worker_exe("QuickShare.exe");
+        if !exe.exists() {
+            self.qs_status = "缺少 QuickShare.exe".into();
+            return;
+        }
+        let _ = std::fs::create_dir_all(&self.settings.folder);
+        let args = vec![
+            "--name".to_string(),
+            self.settings.device_name.clone(),
+            "--folder".to_string(),
+            self.settings.folder.clone(),
+            "--address".to_string(),
+            ip.to_string(),
+        ];
+        match spawn_worker(&exe, &args, TAG_QS, self.tx.clone()) {
+            Ok((c, w)) => {
+                self.qs_child = Some(c);
+                self.qs_in = Some(w);
+                self.cmd_to(protocol::QUICKSHARE, json!({"do":"look","on":true}));
+                self.qs_status = "运行中".into();
+            }
+            Err(e) => self.qs_status = format!("启动失败: {e}"),
         }
         cx.notify();
     }
@@ -898,6 +957,12 @@ impl NiuDrop {
         } else if !self.settings.oppo {
             self.stop_oppo();
             self.op_status = "已关闭".into();
+        }
+        if self.settings.quickshare && self.qs_child.is_none() {
+            self.start_quickshare(cx);
+        } else if !self.settings.quickshare {
+            self.stop_quickshare();
+            self.qs_status = "已关闭".into();
         }
         cx.notify();
     }
@@ -1238,6 +1303,7 @@ impl Drop for NiuDrop {
         self.stop_huawei();
         self.stop_xiaomi();
         self.stop_oppo();
+        self.stop_quickshare();
     }
 }
 
@@ -1274,7 +1340,6 @@ impl NiuDrop {
             match tray::close_action() {
                 0 => {
                     self.close_prompt = true;
-                    self.close_menu_open = false;
                     tray::set_dialog_open(true);
                 }
                 2 => {
@@ -1344,7 +1409,7 @@ impl NiuDrop {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x1b1b1f59))
+            .bg(modal_overlay())
             .child(
                 div()
                     .w(px(300.))
@@ -1384,7 +1449,7 @@ impl Render for NiuDrop {
             dock::restore_initial_main_layout(window, self.settings.dock_edge == "bottom");
         }
         let content: gpui::AnyElement = match self.page {
-            Page::Home => self.home_page(cx).into_any_element(),
+            Page::Home => self.home_page(window, cx).into_any_element(),
             Page::Transfer => self.transfer_page(cx).into_any_element(),
             Page::General => self.general_page(cx).into_any_element(),
             Page::About => self.about_page(cx).into_any_element(),
@@ -1403,7 +1468,7 @@ impl Render for NiuDrop {
             .flex()
             .flex_row()
             .size_full()
-            .bg(rgb(WHITE))
+            .bg(rgb(window_bg()))
             .text_color(rgb(FG))
             .font_family("Microsoft YaHei UI")
             .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
@@ -1446,6 +1511,7 @@ fn main() {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let settings = load_settings();
+    theme::set_dark(settings.dark_mode);
     if settings.start_with_windows {
         let _ = set_autostart(true);
     }
@@ -1533,12 +1599,15 @@ fn main() {
                         hw_status: "未启动".into(),
                         mi_status: "未启动".into(),
                         op_status: "未启动".into(),
+                        qs_status: "未启动".into(),
                         hw_child: None,
                         hw_in: None,
                         mi_child: None,
                         mi_in: None,
                         op_child: None,
                         op_in: None,
+                        qs_child: None,
+                        qs_in: None,
                         rx,
                         tx: tx_for_poll,
                         name_edit,
@@ -1562,6 +1631,7 @@ fn main() {
                         hw_last_try: None,
                         mi_last_try: None,
                         op_last_try: None,
+                        qs_last_try: None,
                         mi_logging_in: false,
                         mi_qr: None,
                         mi_error: String::new(),
@@ -1576,7 +1646,6 @@ fn main() {
                         keep_awake: false,
                         float_preview_at: None,
                         close_prompt: false,
-                        close_menu_open: false,
                         fb_store: feedback::load_store(),
                         fb_view: 0,
                         fb_category: "other".into(),
@@ -1593,6 +1662,7 @@ fn main() {
                         fb_images: Vec::new(),
                         fb_poll_last: None,
                         fb_poll_pending: false,
+                        fb_read_sent: std::collections::HashMap::new(),
                         logo_clicks: 0,
                         logo_click_last: None,
                         easter_devices: false,
@@ -1609,6 +1679,9 @@ fn main() {
                     }
                     if app.settings.oppo {
                         app.start_oppo(cx);
+                    }
+                    if app.settings.quickshare {
+                        app.start_quickshare(cx);
                     }
                     #[cfg(debug_assertions)]
                     if demo_mode() {
@@ -1651,7 +1724,14 @@ fn main() {
                     cx.spawn(async move |weak, cx| loop {
                         let delay = weak
                             .update(cx, |this, _| {
-                                if !main_window_visible() {
+                                if this.send_active
+                                    || this.incoming.is_some()
+                                    || !this.send_queue.is_empty()
+                                {
+                                    // 传输（含等待确认/排队）期间保持约 30fps 收取进度事件，
+                                    // 否则主窗口隐藏时 500ms 轮询会把实时进度合并成一次 100%。
+                                    Duration::from_millis(33)
+                                } else if !main_window_visible() {
                                     Duration::from_millis(500)
                                 } else if this.page == Page::Home {
                                     Duration::from_millis(33)
@@ -1688,7 +1768,7 @@ fn main() {
                         if tray::is_quitting() {
                             return true;
                         }
-                        let _ = close_entity.update(cx, |app, cx| app.request_close(cx));
+                        close_entity.update(cx, |app, cx| app.request_close(cx));
                         false
                     });
                     entity.update(cx, |app, cx| {

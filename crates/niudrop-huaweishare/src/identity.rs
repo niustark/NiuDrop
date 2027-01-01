@@ -140,7 +140,7 @@ impl Identity {
     pub fn sender_id(&self) -> String {
         let raw = self.fingerprint();
         let mut text = String::with_capacity(12);
-        for pair in raw[..6].chunks_exact(2) {
+        for pair in raw[..6].as_chunks::<2>().0 {
             text.push_str(&format!("{:02X}{:02X}", pair[1], pair[0]));
         }
         text

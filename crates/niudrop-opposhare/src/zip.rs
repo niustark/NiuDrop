@@ -33,7 +33,7 @@ pub fn safe_name(raw: &str) -> Result<String, String> {
     let base = *parts.last().unwrap();
     if base.is_empty()
         || base.chars().any(|c| (c as u32) < 32 || c == ':' || c == '/')
-        || base.as_bytes().len() > 240
+        || base.len() > 240
     {
         return Err("不支持的文件名".into());
     }
@@ -494,12 +494,11 @@ pub fn extract_archive<F: FnMut(u64, u64)>(
                     Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
                     Err(_) => {
                         // 某些文件系统不支持硬链接，退回不覆盖 rename。
-                        if !candidate.exists() {
-                            if std::fs::rename(&tmp_path, &candidate).is_ok() {
+                        if !candidate.exists()
+                            && std::fs::rename(&tmp_path, &candidate).is_ok() {
                                 final_path = Some((candidate, name));
                                 break;
                             }
-                        }
                     }
                 }
             }

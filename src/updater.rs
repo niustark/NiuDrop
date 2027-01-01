@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc::Sender};
 use crate::LANZOU_URL;
+use crate::net::{self, Timeouts, parse_http_url};
 use crate::win_util::wide;
 
 /// R2 上的更新清单，优先使用；缺失或没有更新时回退到官网 version.json。
@@ -58,155 +59,6 @@ pub(crate) fn version_gt(a: &str, b: &str) -> bool {
     false
 }
 
-/// 解析过的下载地址；明文 http 只允许本机回环（便于本地调试更新流程）
-struct UrlParts {
-    secure: bool,
-    host: String,
-    port: u16,
-    path: String,
-}
-
-fn parse_http_url(url: &str) -> Option<UrlParts> {
-    let (scheme, rest) = url.trim().split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "https" && scheme != "http" {
-        return None;
-    }
-    let (host_port, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
-    if host_port.is_empty() || host_port.contains('@') {
-        return None;
-    }
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse::<u16>().ok()?),
-        None => (host_port, if scheme == "https" { 443 } else { 80 }),
-    };
-    let host = host.to_ascii_lowercase();
-    if host.is_empty() || host.contains(|c: char| c.is_whitespace()) {
-        return None;
-    }
-    let loopback = host == "127.0.0.1" || host == "localhost" || host == "[::1]";
-    let secure = scheme == "https";
-    if !secure && !loopback {
-        return None;
-    }
-    Some(UrlParts {
-        secure,
-        host,
-        port,
-        path: path.to_string(),
-    })
-}
-
-/// 使用系统自带 WinHTTP 发起 GET，不再依赖外部 curl.exe 子进程。
-#[cfg(windows)]
-fn http_get_text(parts: &UrlParts, headers: &str) -> Result<String, ()> {
-    use windows_sys::Win32::Networking::WinHttp::{
-        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
-        WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest, WinHttpSetTimeouts,
-    };
-    struct Handle(*mut core::ffi::c_void);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { WinHttpCloseHandle(self.0) };
-            }
-        }
-    }
-    let agent = wide("NiuDrop");
-    let host_w = wide(&parts.host);
-    let path_w = wide(&parts.path);
-    let verb = wide("GET");
-    let headers_w = wide(headers);
-    let flags = if parts.secure { WINHTTP_FLAG_SECURE } else { 0 };
-    unsafe {
-        let session = Handle(WinHttpOpen(
-            agent.as_ptr(),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-        ));
-        if session.0.is_null() {
-            return Err(());
-        }
-        let _ = WinHttpSetTimeouts(session.0, 4000, 4000, 4000, 6000);
-        let connect = Handle(WinHttpConnect(session.0, host_w.as_ptr(), parts.port, 0));
-        if connect.0.is_null() {
-            return Err(());
-        }
-        let request = Handle(WinHttpOpenRequest(
-            connect.0,
-            verb.as_ptr(),
-            path_w.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            flags,
-        ));
-        if request.0.is_null() {
-            return Err(());
-        }
-        let ok = WinHttpSendRequest(
-            request.0,
-            headers_w.as_ptr(),
-            headers_w.len() as u32 - 1,
-            std::ptr::null(),
-            0,
-            0,
-            0,
-        );
-        if ok == 0 || WinHttpReceiveResponse(request.0, std::ptr::null_mut()) == 0 {
-            return Err(());
-        }
-        let mut status = 0u32;
-        let mut len = std::mem::size_of::<u32>() as u32;
-        if WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            std::ptr::null(),
-            &mut status as *mut _ as *mut core::ffi::c_void,
-            &mut len,
-            std::ptr::null_mut(),
-        ) == 0
-            || status != 200
-        {
-            return Err(());
-        }
-        let mut body = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            let mut got = 0u32;
-            if WinHttpReadData(
-                request.0,
-                buf.as_mut_ptr() as *mut core::ffi::c_void,
-                buf.len() as u32,
-                &mut got,
-            ) == 0
-            {
-                return Err(());
-            }
-            if got == 0 {
-                break;
-            }
-            body.extend_from_slice(&buf[..got as usize]);
-            if body.len() > 4 * 1024 * 1024 {
-                return Err(());
-            }
-        }
-        String::from_utf8(body).map_err(|_| ())
-    }
-}
-
-#[cfg(not(windows))]
-fn http_get_text(_parts: &UrlParts, _headers: &str) -> Result<String, ()> {
-    Err(())
-}
-
 /// 把 URL 末尾的文件名提取出来，只保留安全字符
 fn file_name_from_url(url: &str) -> Option<String> {
     let name = url.split(['?', '#']).next()?.rsplit('/').next()?.trim();
@@ -224,13 +76,10 @@ fn file_name_from_url(url: &str) -> Option<String> {
         .then(|| name.to_string())
 }
 
-/// 解析清单里的直链信息；缺地址或缺 64 位校验和时返回 None（只能手动下载）
-fn parse_download(v: &Value) -> Option<DownloadTarget> {
-    let d = v.get("download").filter(|d| d.is_object()).unwrap_or(v);
+/// 解析清单或更新事件中的直链对象；缺地址、校验和不合法或不是 .exe 时返回 None（只能手动下载）
+fn parse_download_value(d: &Value) -> Option<DownloadTarget> {
     let url = d.get("url").and_then(Value::as_str)?.trim().to_string();
-    if parse_http_url(&url).is_none() {
-        return None;
-    }
+    parse_http_url(&url)?;
     let sha = d
         .get("sha256")
         .and_then(Value::as_str)?
@@ -240,14 +89,18 @@ fn parse_download(v: &Value) -> Option<DownloadTarget> {
         return None;
     }
     // 只有地址本身指向 .exe 时才当作直链，站点分享页不会误判
-    if file_name_from_url(&url).is_none() {
-        return None;
-    }
+    file_name_from_url(&url)?;
     let size = d.get("size").and_then(Value::as_u64).unwrap_or(0);
     if size > MAX_PACKAGE_BYTES {
         return None;
     }
     Some(DownloadTarget { url, sha256: sha, size })
+}
+
+/// 解析清单里的直链信息；缺地址或缺 64 位校验和时返回 None（只能手动下载）
+fn parse_download(v: &Value) -> Option<DownloadTarget> {
+    let d = v.get("download").filter(|d| d.is_object()).unwrap_or(v);
+    parse_download_value(d)
 }
 
 /// 把一份清单（R2 latest.json 或官网 version.json）解析成更新信息
@@ -291,10 +144,19 @@ fn parse_manifest(v: &Value, current: &str) -> Option<UpdateInfo> {
 
 fn fetch_manifest(url: &str) -> Result<Value, ()> {
     let parts = parse_http_url(url).ok_or(())?;
-    let text = http_get_text(
+    let (status, body) = net::request(
         &parts,
+        "GET",
         "User-Agent: NiuDrop\r\nAccept: application/json\r\nCache-Control: no-cache\r\n",
-    )?;
+        None,
+        Timeouts::UPDATE,
+        4 * 1024 * 1024,
+    )
+    .map_err(|_| ())?;
+    if status != 200 {
+        return Err(());
+    }
+    let text = String::from_utf8(body).map_err(|_| ())?;
     serde_json::from_str(&text).map_err(|_| ())
 }
 
@@ -321,6 +183,7 @@ pub(crate) fn fetch_latest_update() -> Result<Option<UpdateInfo>, ()> {
     let current = env!("CARGO_PKG_VERSION");
     let sources = manifest_urls();
     let mut best: Option<UpdateInfo> = None;
+    let mut parsed = Vec::new();
     let mut any_ok = false;
     for url in &sources {
         let Ok(v) = fetch_manifest(url) else { continue };
@@ -336,28 +199,23 @@ pub(crate) fn fetch_latest_update() -> Result<Option<UpdateInfo>, ()> {
             })
             .unwrap_or(true);
         if newer {
-            best = Some(info);
+            best = Some(info.clone());
         }
+        parsed.push(info);
     }
     if best.is_none() && !any_ok {
         return Err(());
     }
-    // 版本来自一处、直链来自另一处时合并起来
-    if let Some(info) = best.as_mut() {
-        if info.download.is_none() {
-            for url in &sources {
-                let Ok(v) = fetch_manifest(url) else { continue };
-                if let Some(other) = parse_manifest(&v, current) {
-                    if other.tag == info.tag {
-                        if let Some(d) = other.download {
-                            info.download = Some(d);
-                            break;
-                        }
-                    }
-                }
+    // 版本来自一处、直链来自另一处时合并起来；复用首轮已取回的清单，不再重复联网
+    if let Some(info) = best.as_mut()
+        && info.download.is_none()
+            && let Some(download) = parsed
+                .iter()
+                .find(|other| other.tag == info.tag && other.download.is_some())
+                .and_then(|other| other.download.clone())
+            {
+                info.download = Some(download);
             }
-        }
-    }
     Ok(best)
 }
 
@@ -394,18 +252,7 @@ pub(crate) fn update_info_from_event(v: &Value) -> Option<UpdateInfo> {
         .filter(|u| u.starts_with("https://"))
         .unwrap_or(LANZOU_URL)
         .to_string();
-    let download = v.get("download").and_then(|d| {
-        let url = d.get("url").and_then(Value::as_str)?.trim().to_string();
-        let sha256 = d.get("sha256").and_then(Value::as_str)?.trim().to_ascii_lowercase();
-        if sha256.len() != 64 || parse_http_url(&url).is_none() {
-            return None;
-        }
-        Some(DownloadTarget {
-            url,
-            sha256,
-            size: d.get("size").and_then(Value::as_u64).unwrap_or(0),
-        })
-    });
+    let download = v.get("download").and_then(parse_download_value);
     Some(UpdateInfo {
         tag,
         page,
@@ -452,7 +299,6 @@ fn download_dir() -> PathBuf {
 }
 
 /// 流式下载到 dest，边下边通过事件上报百分比
-#[cfg(windows)]
 fn download_to(
     url: &str,
     dest: &Path,
@@ -460,187 +306,82 @@ fn download_to(
     cancel: &AtomicBool,
     tx: &Sender<(u8, Value)>,
 ) -> Result<(), String> {
-    use windows_sys::Win32::Networking::WinHttp::{
-        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_SECURE_PROTOCOLS,
-        WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
-        WinHttpSetTimeouts,
-    };
-    struct Handle(*mut core::ffi::c_void);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { WinHttpCloseHandle(self.0) };
-            }
-        }
-    }
     let parts = parse_http_url(url).ok_or_else(|| "下载地址无效".to_string())?;
-    let agent = wide("NiuDrop");
-    let host_w = wide(&parts.host);
-    let path_w = wide(&parts.path);
-    let verb = wide("GET");
-    let flags = if parts.secure { WINHTTP_FLAG_SECURE } else { 0 };
-    let headers = wide("User-Agent: NiuDrop\r\nAccept: application/octet-stream\r\nCache-Control: no-cache\r\n");
-    unsafe {
-        let session = Handle(WinHttpOpen(
-            agent.as_ptr(),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
+    let mut stream = net::open_stream(
+        &parts,
+        "User-Agent: NiuDrop\r\nAccept: application/octet-stream\r\nCache-Control: no-cache\r\n",
+        Timeouts::DOWNLOAD,
+    )
+    .map_err(|_| "下载请求失败，请检查网络".to_string())?;
+    if stream.status() != 200 {
+        return Err(format!(
+            "更新服务器返回异常（HTTP {}）",
+            stream.status()
         ));
-        if session.0.is_null() {
-            return Err("无法初始化网络连接".into());
+    }
+    let mut total = expect;
+    if let Some(n) = stream.content_length()
+        && n > 0 {
+            total = n;
         }
-        // 只允许 TLS 1.2 及以上
-        if parts.secure {
-            let mut tls: u32 = 0x0000_0800;
-            let _ = WinHttpSetOption(
-                session.0,
-                WINHTTP_OPTION_SECURE_PROTOCOLS,
-                (&mut tls as *mut u32).cast(),
-                4,
-            );
+    if total > MAX_PACKAGE_BYTES {
+        return Err("安装包体积异常，已中止下载".into());
+    }
+    let mut file = std::fs::File::create(dest).map_err(|e| format!("无法写入临时文件：{e}"))?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut done: u64 = 0;
+    let mut last_pct: i32 = -1;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_file(dest);
+            return Err("canceled".into());
         }
-        let _ = WinHttpSetTimeouts(session.0, 8000, 8000, 15000, 30000);
-        let connect = Handle(WinHttpConnect(session.0, host_w.as_ptr(), parts.port, 0));
-        if connect.0.is_null() {
-            return Err("无法连接到更新服务器".into());
-        }
-        let request = Handle(WinHttpOpenRequest(
-            connect.0,
-            verb.as_ptr(),
-            path_w.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            flags,
-        ));
-        if request.0.is_null() {
-            return Err("无法创建下载请求".into());
-        }
-        if WinHttpSendRequest(
-            request.0,
-            headers.as_ptr(),
-            headers.len() as u32 - 1,
-            std::ptr::null(),
-            0,
-            0,
-            0,
-        ) == 0
-            || WinHttpReceiveResponse(request.0, std::ptr::null_mut()) == 0
-        {
-            return Err("下载请求失败，请检查网络".into());
-        }
-        let mut status = 0u32;
-        let mut len = std::mem::size_of::<u32>() as u32;
-        if WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            std::ptr::null(),
-            &mut status as *mut _ as *mut core::ffi::c_void,
-            &mut len,
-            std::ptr::null_mut(),
-        ) == 0
-            || status != 200
-        {
-            return Err(format!("更新服务器返回异常（HTTP {status}）"));
-        }
-        let mut total = expect;
-        let mut cl = [0u16; 32];
-        let mut cl_len = (cl.len() * 2) as u32;
-        if WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_CONTENT_LENGTH,
-            std::ptr::null(),
-            cl.as_mut_ptr().cast(),
-            &mut cl_len,
-            std::ptr::null_mut(),
-        ) != 0
-        {
-            let chars = (cl_len as usize) / 2;
-            let text = String::from_utf16_lossy(&cl[..chars.min(cl.len())]);
-            if let Ok(n) = text.trim_end_matches('\0').trim().parse::<u64>() {
-                if n > 0 {
-                    total = n;
-                }
-            }
-        }
-        if total > MAX_PACKAGE_BYTES {
-            return Err("安装包体积异常，已中止下载".into());
-        }
-        let mut file = std::fs::File::create(dest).map_err(|e| format!("无法写入临时文件：{e}"))?;
-        let mut buf = [0u8; 64 * 1024];
-        let mut done: u64 = 0;
-        let mut last_pct: i32 = -1;
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = std::fs::remove_file(dest);
-                return Err("canceled".into());
-            }
-            let mut got = 0u32;
-            if WinHttpReadData(
-                request.0,
-                buf.as_mut_ptr() as *mut core::ffi::c_void,
-                buf.len() as u32,
-                &mut got,
-            ) == 0
-            {
+        let got = match stream.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => {
                 let _ = std::fs::remove_file(dest);
                 return Err("下载中断，请稍后重试".into());
             }
-            if got == 0 {
-                break;
-            }
-            file.write_all(&buf[..got as usize])
-                .map_err(|e| format!("写入安装包失败：{e}"))?;
-            done += got as u64;
-            if done > MAX_PACKAGE_BYTES {
-                let _ = std::fs::remove_file(dest);
-                return Err("安装包体积异常，已中止下载".into());
-            }
-            let pct = if total > 0 {
-                ((done.min(total) * 100) / total) as i32
-            } else {
-                -1
-            };
-            if pct != last_pct {
-                last_pct = pct;
-                let _ = tx.send((
-                    0,
-                    json!({
-                        "event": "update_progress",
-                        "percent": pct.max(0),
-                        "done": done,
-                        "total": total.max(done),
-                    }),
-                ));
-            }
+        };
+        if got == 0 {
+            break;
         }
-        file.flush().map_err(|e| format!("写入安装包失败：{e}"))?;
-        drop(file);
-        if done < MIN_PACKAGE_BYTES {
+        file.write_all(&buf[..got])
+            .map_err(|e| format!("写入安装包失败：{e}"))?;
+        done += got as u64;
+        if done > MAX_PACKAGE_BYTES {
             let _ = std::fs::remove_file(dest);
-            return Err("安装包不完整，请重试".into());
+            return Err("安装包体积异常，已中止下载".into());
         }
-        if total > 0 && done < total {
-            let _ = std::fs::remove_file(dest);
-            return Err("安装包下载不完整，请重试".into());
+        let pct = if total > 0 {
+            done.min(total).saturating_mul(100).checked_div(total).unwrap_or(0) as i32
+        } else {
+            -1
+        };
+        if pct != last_pct {
+            last_pct = pct;
+            let _ = tx.send((
+                0,
+                json!({
+                    "event": "update_progress",
+                    "percent": pct.max(0),
+                    "done": done,
+                    "total": total.max(done),
+                }),
+            ));
         }
     }
+    file.flush().map_err(|e| format!("写入安装包失败：{e}"))?;
+    drop(file);
+    if done < MIN_PACKAGE_BYTES {
+        let _ = std::fs::remove_file(dest);
+        return Err("安装包不完整，请重试".into());
+    }
+    if total > 0 && done < total {
+        let _ = std::fs::remove_file(dest);
+        return Err("安装包下载不完整，请重试".into());
+    }
     Ok(())
-}
-
-#[cfg(not(windows))]
-fn download_to(
-    _url: &str,
-    _dest: &Path,
-    _expect: u64,
-    _cancel: &AtomicBool,
-    _tx: &Sender<(u8, Value)>,
-) -> Result<(), String> {
-    Err("当前平台不支持自动更新".into())
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {

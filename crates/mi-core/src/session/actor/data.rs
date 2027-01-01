@@ -51,16 +51,17 @@ pub(super) fn is_valid_plaintext_peer_port_response(
 
 /// Some HyperOS models (e.g. REDMI K90 / K90 Ultra) send inbound SDK control
 /// `PeerPortRequest` frames with header `encrypted=false` after account
-/// authentication completed. Allow that exact control frame ONLY when
-/// authenticated, inbound, not `NETWORKING`/`CAMERA_METADATA`, carrying a
-/// 32-byte key, and matching `expected_full` (or 0). A plaintext repeat request
-/// must never replace the authenticated `trans_key`.
+/// authentication completed (Issue #20). The protobuf `full` field inside
+/// `PeerPortRequest` may carry the peer's own non-zero ID rather than our
+/// logical `expected_full`, so validate frame kind, post-auth state, inbound
+/// direction, non-`NETWORKING`/`CAMERA_METADATA` service, `kind == 2`, and a
+/// 32-byte key. A plaintext repeat request must never replace the
+/// authenticated `trans_key`.
 pub(super) fn is_valid_plaintext_peer_port_request(
     frame: &DataFrame,
     auth_complete: bool,
     outgoing: bool,
     service: &str,
-    expected_full: u32,
 ) -> bool {
     !frame.encrypted
         && frame.kind == DataKind::Sdk
@@ -71,9 +72,9 @@ pub(super) fn is_valid_plaintext_peer_port_request(
         && matches!(
             ChannelControl::decode(frame.payload.as_slice()),
             Ok(ChannelControl {
-                body: ChannelBody::PeerPortRequest { full, key, .. },
-                ..
-            }) if key.len() == 32 && (full == 0 || full == expected_full as u64)
+                kind: 2,
+                body: ChannelBody::PeerPortRequest { key, .. },
+            }) if key.len() == 32
         )
 }
 
@@ -164,7 +165,6 @@ impl PhysicalActor {
                 candidate.auth.complete(),
                 candidate.outgoing,
                 &candidate.service,
-                full,
             ) {
                 tracing::debug!(
                     target: "session",
@@ -631,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn allows_only_matching_plaintext_peer_port_request_after_auth() {
+    fn allows_post_auth_inbound_plaintext_peer_port_request() {
         let service = "com.miui.mishare.connectivity:miLyraShareTransfer";
         let ok_payload = ChannelControl::peer_port_request(1234, 0x5678, vec![1; 32]).encode();
         let short_key =
@@ -647,13 +647,7 @@ mod tests {
             vec![1; 32],
         )
         .encode());
-        assert!(is_valid_plaintext_peer_port_request(
-            &ok_frame,
-            true,
-            false,
-            service,
-            0x5678,
-        ));
+        assert!(is_valid_plaintext_peer_port_request(&ok_frame, true, false, service));
         // full == 0 wildcard is accepted.
         assert!(is_valid_plaintext_peer_port_request(
             &sdk_frame(
@@ -664,15 +658,19 @@ mod tests {
             true,
             false,
             service,
-            0x5678,
         ));
-        // Wrong full
-        assert!(!is_valid_plaintext_peer_port_request(
-            &ok_frame,
+        // HyperOS phones (Issue #20) populate PeerPortRequest.full with the peer's
+        // own non-zero ID; post-auth inbound requests with a 32-byte key must pass.
+        let peer_full_frame = sdk_frame(
+            false,
+            DataKind::Sdk,
+            ChannelControl::peer_port_request(1234, 0x9999, vec![1; 32]).encode(),
+        );
+        assert!(is_valid_plaintext_peer_port_request(
+            &peer_full_frame,
             true,
             false,
             service,
-            0x9999,
         ));
         // Pre-auth, outgoing (response path), wrong kind, wrong service, short key, non-request body
         assert!(!is_valid_plaintext_peer_port_request(
@@ -680,49 +678,42 @@ mod tests {
             false,
             false,
             service,
-            0x5678,
         ));
         assert!(!is_valid_plaintext_peer_port_request(
             &ok_frame,
             true,
             true,
             service,
-            0x5678,
         ));
         assert!(!is_valid_plaintext_peer_port_request(
             &net_frame,
             true,
             false,
             service,
-            0x5678,
         ));
         assert!(!is_valid_plaintext_peer_port_request(
             &ok_frame,
             true,
             false,
             super::NETWORKING,
-            0x5678,
         ));
         assert!(!is_valid_plaintext_peer_port_request(
             &ok_frame,
             true,
             false,
             crate::protocol::service::CAMERA_METADATA,
-            0x5678,
         ));
         assert!(!is_valid_plaintext_peer_port_request(
             &short_key_frame,
             true,
             false,
             service,
-            0x5678,
         ));
         assert!(!is_valid_plaintext_peer_port_request(
             &resp_frame,
             true,
             false,
             service,
-            0x5678,
         ));
     }
 }

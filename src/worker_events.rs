@@ -42,6 +42,7 @@ impl NiuDrop {
             "fb_submitted" => self.on_fb_submitted(v, cx),
             "fb_synced" => self.on_fb_synced(v, cx),
             "fb_reply_result" => self.on_fb_reply_result(v, cx),
+            "fb_read_result" => self.on_fb_read_result(v),
             "fb_images_picked" => {
                 #[cfg(windows)]
                 tray::set_dialog_open(false);
@@ -63,7 +64,7 @@ impl NiuDrop {
         let id = v["id"].as_str().unwrap_or_default().to_string();
         let name = v["name"].as_str().unwrap_or("设备").to_string();
         let model = v["model"].as_str().unwrap_or("").to_string();
-        let proto: &'static str = tag_proto(tag);
+        let Some(proto) = tag_proto(tag) else { return };
         if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
             p.name = name;
             p.model = model;
@@ -87,13 +88,12 @@ impl NiuDrop {
         let sender = v["sender"].as_str().unwrap_or("设备").to_string();
         let total = v["total"].as_u64().unwrap_or(0);
         let count = v["files"].as_array().map(|a| a.len()).unwrap_or(0);
-        let proto: &'static str = tag_proto(tag);
+        let Some(proto) = tag_proto(tag) else { return };
         // 上一张确认卡还没处理就被新请求覆盖时，先替它拒绝，避免对面干等
-        if let Some(old) = self.incoming.take() {
-            if old.state == 0 {
+        if let Some(old) = self.incoming.take()
+            && old.state == 0 {
                 self.cmd_to(old.proto, json!({"do":"answer","id":old.id,"accept":false}));
             }
-        }
         self.incoming = Some(Incoming {
             id,
             sender,
@@ -117,8 +117,8 @@ impl NiuDrop {
     }
 
     fn on_worker_incoming(&mut self, v: &Value) {
-        if let Some(inc) = self.incoming.as_mut() {
-            if inc.id == v["id"].as_str().unwrap_or_default() {
+        if let Some(inc) = self.incoming.as_mut()
+            && inc.id == v["id"].as_str().unwrap_or_default() {
                 let done = v["done"].as_u64().unwrap_or(0);
                 let now = std::time::Instant::now();
                 match inc.sample {
@@ -135,7 +135,6 @@ impl NiuDrop {
                 inc.total = v["total"].as_u64().unwrap_or(inc.total);
                 inc.state = 1;
             }
-        }
     }
 
     fn on_worker_folder_picked(&mut self, v: &Value, cx: &mut Context<Self>) {
@@ -150,6 +149,7 @@ impl NiuDrop {
                 self.stop_huawei();
                 self.stop_xiaomi();
                 self.stop_oppo();
+                self.stop_quickshare();
                 self.apply_transfer_switches(cx);
                 self.notice = format!("接收文件夹已更改为 {p}");
             }
@@ -194,17 +194,14 @@ impl NiuDrop {
                     .extension()
                     .and_then(|e| e.to_str())
                     .map(|e| e.to_ascii_lowercase());
-                if matches!(ext.as_deref(), Some("txt" | "text" | "md" | "log")) {
-                    if let Ok(meta) = std::fs::metadata(full) {
-                        if meta.len() <= 512 * 1024 {
-                            if let Ok(text) = std::fs::read_to_string(full) {
+                if matches!(ext.as_deref(), Some("txt" | "text" | "md" | "log"))
+                    && let Ok(meta) = std::fs::metadata(full)
+                        && meta.len() <= 512 * 1024
+                            && let Ok(text) = std::fs::read_to_string(full) {
                                 cx.write_to_clipboard(
                                     gpui::ClipboardItem::new_string(text),
                                 );
                             }
-                        }
-                    }
-                }
             }
             self.history.insert(
                 0,
@@ -424,14 +421,13 @@ impl NiuDrop {
             }
             "update" => {
                 let manual = v["manual"].as_bool().unwrap_or(false);
-                if self.settings.auto_update || manual {
-                    if let Some(info) = update_info_from_event(v) {
+                if (self.settings.auto_update || manual)
+                    && let Some(info) = update_info_from_event(v) {
                         self.update_info = Some(info.clone());
                         self.update_dismissed = false;
                         self.upd = UpdateUi::default();
                         tray::set_update_available(Some(&info.tag));
                     }
-                }
             }
             "update_progress" => {
                 self.upd.stage = 1;
@@ -500,7 +496,7 @@ impl NiuDrop {
                                 format!("启动失败 · {shown}")
                             };
                         } else {
-                            self.hw_status = "运行中（UDP 5684 / TCP 38791）".into();
+                            self.hw_status = "运行中（UDP 5684）".into();
                         }
                     } else if tag == TAG_OP {
                         if is_err {
@@ -508,6 +504,8 @@ impl NiuDrop {
                         } else {
                             self.op_status = "运行中".into();
                         }
+                    } else if tag == TAG_QS {
+                        self.qs_status = "运行中".into();
                     } else if is_err {
                         self.mi_status = format!("启动失败 · {shown}");
                     } else {
@@ -543,8 +541,8 @@ impl NiuDrop {
                     self.start_xiaomi(cx);
                 }
             }
-            "mi_login_err" => {
-                if v["gen"].as_u64() == Some(xiaomi_login::current_gen()) {
+            "mi_login_err"
+                if v["gen"].as_u64() == Some(xiaomi_login::current_gen()) => {
                     let msg = v["msg"].as_str().unwrap_or("未知错误").to_string();
                     self.mi_logging_in = false;
                     self.mi_qr = None;
@@ -552,16 +550,15 @@ impl NiuDrop {
                     self.mi_status = "未登录".into();
                     self.notice = format!("小米登录失败：{msg}");
                 }
-            }
             _ => {}
         }
     }
 
-    /// 检查三个 worker 子进程是否退出，并按 5 秒节流自动重启。
+    /// 检查各协议 worker 子进程是否退出，并按 5 秒节流自动重启。
     pub(crate) fn pump_worker_health(&mut self, cx: &mut Context<Self>) {
         let mut dead = false;
-        if let Some(c) = self.hw_child.as_mut() {
-            if let Ok(Some(st)) = c.try_wait() {
+        if let Some(c) = self.hw_child.as_mut()
+            && let Ok(Some(st)) = c.try_wait() {
                 self.hw_child = None;
                 self.hw_in = None;
                 if self.settings.huawei && !self.hw_status.contains("端口 5684") && !self.hw_status.starts_with("启动失败") {
@@ -569,9 +566,8 @@ impl NiuDrop {
                 }
                 dead = true;
             }
-        }
-        if let Some(c) = self.mi_child.as_mut() {
-            if let Ok(Some(st)) = c.try_wait() {
+        if let Some(c) = self.mi_child.as_mut()
+            && let Ok(Some(st)) = c.try_wait() {
                 self.mi_child = None;
                 self.mi_in = None;
                 if self.settings.xiaomi && !self.mi_status.starts_with("启动失败") {
@@ -579,9 +575,8 @@ impl NiuDrop {
                 }
                 dead = true;
             }
-        }
-        if let Some(c) = self.op_child.as_mut() {
-            if let Ok(Some(st)) = c.try_wait() {
+        if let Some(c) = self.op_child.as_mut()
+            && let Ok(Some(st)) = c.try_wait() {
                 self.op_child = None;
                 self.op_in = None;
                 if self.settings.oppo && !self.op_status.starts_with("启动失败") {
@@ -589,7 +584,15 @@ impl NiuDrop {
                 }
                 dead = true;
             }
-        }
+        if let Some(c) = self.qs_child.as_mut()
+            && let Ok(Some(st)) = c.try_wait() {
+                self.qs_child = None;
+                self.qs_in = None;
+                if self.settings.quickshare && !self.qs_status.starts_with("启动失败") {
+                    self.qs_status = format!("已退出 ({st})");
+                }
+                dead = true;
+            }
         let retry_due = |t: Option<std::time::Instant>| {
             t.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5))
         };
@@ -617,6 +620,14 @@ impl NiuDrop {
             && retry_due(self.op_last_try)
         {
             self.start_oppo(cx);
+            dead = true;
+        }
+        if self.settings.quickshare
+            && self.qs_child.is_none()
+            && self.qs_in.is_none()
+            && retry_due(self.qs_last_try)
+        {
+            self.start_quickshare(cx);
             dead = true;
         }
         if dead {

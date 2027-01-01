@@ -12,16 +12,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND,
 };
 
-const RULES: [(&str, &str); 4] = [
+mod util;
+use crate::util::wide;
+
+const RULES: [(&str, &str); 5] = [
     ("NiuDrop Portable App", "NiuDrop.exe"),
     ("NiuDrop Portable Xiaomi receiver", "XiaoMiShare.exe"),
     ("NiuDrop Portable Huawei share", "HuaweiShare.exe"),
     ("NiuDrop Portable OPPO share", "OPPOshare.exe"),
+    ("NiuDrop Portable Quick Share", "QuickShare.exe"),
 ];
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 fn message(title: &str, text: &str, error: bool) {
     let t = wide(title);

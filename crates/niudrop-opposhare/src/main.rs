@@ -413,8 +413,8 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
             "GET /download?taskId={} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n",
             task_id, ctx.host, ctx.port
         );
-        dl.write_all(req_text.as_bytes()).await.map_err(|e| stringify_io(e))?;
-        dl.flush().await.map_err(|e| stringify_io(e))?;
+        dl.write_all(req_text.as_bytes()).await.map_err(stringify_io)?;
+        dl.flush().await.map_err(stringify_io)?;
         let head = net::read_http_head(&mut dl, 16 * 1024).await?;
         let head_str = String::from_utf8_lossy(&head);
         let first = head_str.lines().next().unwrap_or("");
@@ -438,7 +438,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
             .tempfile_in(std::env::temp_dir())
             .map_err(|e| format!("创建临时文件失败: {e}"))?;
         {
-            let mut out = std::fs::File::create(tmp.path()).map_err(|e| stringify_io(e))?;
+            let mut out = std::fs::File::create(tmp.path()).map_err(stringify_io)?;
             let mut got = 0u64;
             let mut last_emit = Instant::now() - Duration::from_millis(120);
             let mut buf = vec![0u8; 1024 * 1024];
@@ -829,11 +829,9 @@ async fn send_session(
         }
         let hint_ip = hint.unwrap_or(Ipv4Addr::new(192, 168, 1, 1));
         let mut candidates: Vec<Ipv4Addr> = Vec::new();
-        for ip in [ctx.preferred_ip, local_ipv4_for(hint_ip)] {
-            if let Some(ip) = ip {
-                if is_private_v4(ip) && !candidates.contains(&ip) {
-                    candidates.push(ip);
-                }
+        for ip in [ctx.preferred_ip, local_ipv4_for(hint_ip)].into_iter().flatten() {
+            if is_private_v4(ip) && !candidates.contains(&ip) {
+                candidates.push(ip);
             }
         }
         if candidates.is_empty() {
@@ -860,19 +858,14 @@ async fn send_session(
             let first_name = ctx.first_name.clone();
             let mime = ctx.mime.clone();
             let task = tokio::spawn(async move {
-                loop {
-                    match listener.accept().await {
-                        Ok((tcp, _)) => {
-                            let acc = acceptor.clone();
-                            let sh = shared.clone();
-                            let fnm = first_name.clone();
-                            let mm = mime.clone();
-                            tokio::spawn(async move {
-                                handle_out_conn(tcp, acc, sh, total_files, fnm, mm).await;
-                            });
-                        }
-                        Err(_) => break,
-                    }
+                while let Ok((tcp, _)) = listener.accept().await {
+                    let acc = acceptor.clone();
+                    let sh = shared.clone();
+                    let fnm = first_name.clone();
+                    let mm = mime.clone();
+                    tokio::spawn(async move {
+                        handle_out_conn(tcp, acc, sh, total_files, fnm, mm).await;
+                    });
                 }
             });
             *server_handle.lock().unwrap() = Some(task);

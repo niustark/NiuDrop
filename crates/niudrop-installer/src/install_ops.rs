@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 安装流程专用逻辑；仅 NiuDrop-Setup 引入，卸载程序不编译这些代码。
 
-use std::ffi::OsStr;
 use std::fs;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use windows::core::{Interface, PCWSTR};
@@ -22,6 +20,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use crate::{fsops, payload};
+use crate::util::wide;
 
 pub const APP_VERSION: &str = env!("NIU_APP_VERSION");
 
@@ -147,10 +146,6 @@ impl Drop for ComGuard {
             unsafe { CoUninitialize() };
         }
     }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
 
 fn create_shortcut(
@@ -279,7 +274,7 @@ pub fn install(
             .map_err(|e| format!("替换 {} 失败: {e}", dst.display()))?;
     }
 
-    // 安装时写入默认设置：华为/小米互传默认开启，OPPO/一加/真我互传默认关闭；
+    // 安装时写入默认设置：华为/小米默认开启，OPPO/一加/真我互传与 Google Quick Share 默认关闭；
     // “开机启动”“启动后隐藏窗口”默认关闭（全新安装写入显式 false，覆盖安装也强制重置为关闭）。
     let data_dir = dir.join("data");
     let settings_path = data_dir.join("settings.json");
@@ -293,6 +288,7 @@ pub fn install(
             obj.insert("huawei".into(), true.into());
             obj.insert("xiaomi".into(), true.into());
             obj.insert("oppo".into(), false.into());
+            obj.insert("quickshare".into(), false.into());
         }
         // 一键升级不覆盖用户的启动偏好，也不清掉已有的开机启动项
         if !keep_user_config {

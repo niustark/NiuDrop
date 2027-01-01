@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::ffi::OsStr;
 use std::fs;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,10 +26,11 @@ pub(crate) const UNINSTALL_SUBKEY: &str =
 pub(crate) const LEGACY_INNO_SUBKEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{A7C2E6B1-3F4D-4C8A-9E21-6D5B0F7A9C31}_is1";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const FW_RULES: [(&str, &str); 4] = [
+const FW_RULES: [(&str, &str); 5] = [
     ("NiuDrop Xiaomi receiver", "XiaoMiShare.exe"),
     ("NiuDrop Huawei share", "HuaweiShare.exe"),
     ("NiuDrop OPPO share", "OPPOshare.exe"),
+    ("NiuDrop Quick Share", "QuickShare.exe"),
     ("NiuDrop App", "NiuDrop.exe"),
 ];
 const LEGACY_FW_RULES: [&str; 0] = [];
@@ -44,10 +43,11 @@ pub(crate) const LEGACY_DOC_FILES: [&str; 7] = [
     "SOURCE.txt",
     "README.md",
 ];
-const KILL_TARGETS: [&str; 4] = [
+const KILL_TARGETS: [&str; 5] = [
     "NiuDrop.exe",
     "HuaweiShare.exe",
     "OPPOshare.exe",
+    "QuickShare.exe",
     "XiaoMiShare.exe",
 ];
 
@@ -71,9 +71,7 @@ impl Progress {
 
 // ---------- small helpers ----------
 
-pub(crate) fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-}
+pub(crate) use crate::util::wide;
 
 fn hidden(cmd: &mut Command) {
     cmd.creation_flags(CREATE_NO_WINDOW)
@@ -339,6 +337,7 @@ pub fn uninstall(dir: &Path, progress: Progress) -> Result<(), String> {
             "NiuDrop.exe",
             "HuaweiShare.exe",
             "OPPOshare.exe",
+            "QuickShare.exe",
             "XiaoMiShare.exe",
             UNINSTALL_EXE,
             LEGACY_UNINSTALL_EXE,

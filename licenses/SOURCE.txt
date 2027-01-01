@@ -13,9 +13,10 @@ NiuDrop 对应版本源码获取方式
    以及其内置的 HyperClix 协议定义（MIT，https://github.com/ZeroFormStudio/HyperClix）。
    修改后的完整源码随本仓库 crates/niudrop-xiaomi、crates/mi-core、crates/mi-proto 提供；对应上游原始源码见上述仓库。
 
-3. 华为分享与互传联盟引擎（GPL-3.0-only）
+3. 华为分享、互传联盟与 Quick Share 引擎（GPL-3.0-only）
    上游参考：anDrop，https://github.com/TakeruF/androp
    NiuDrop 的 crates/niudrop-huaweishare 为基于 anDrop 公开 Python 运行时与探测脚本的 Rust 重实现，华为分享相关文件于 2026-12-23 重写；修改后的完整源码见上述 NiuDrop 源码仓库。crates/niudrop-opposhare 同为 GPL-3.0-only 独立组件。
+   crates/niudrop-quickshare 基于 rquickshare（https://github.com/Martichou/rquickshare，GPL-3.0）的 core_lib，并参考 NearDrop（https://github.com/grishka/NearDrop，UNLICENSE）的 PROTOCOL.md；修改后的完整源码见上述 NiuDrop 源码仓库。
 
 4. 第三方 Rust 依赖
    完整版本清单见仓库根目录 Cargo.lock；各依赖可通过 crates.io 获取对应版本源码。

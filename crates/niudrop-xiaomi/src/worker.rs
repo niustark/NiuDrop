@@ -116,6 +116,7 @@ fn connect_options(device_name: &str) -> ConnectOptions {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn receive_loop(
     id: String,
     session: Session,

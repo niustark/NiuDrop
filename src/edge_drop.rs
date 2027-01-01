@@ -118,7 +118,7 @@ mod imp {
         ) -> Result<()> {
             // 无论是不是文件拖拽，本轮都只探测一次，随即让出拖放目标
             PROBE_USED.store(true, Ordering::SeqCst);
-            let ok = pdataobj.ok().is_ok_and(|data| has_hdrop(data));
+            let ok = pdataobj.ok().is_ok_and(has_hdrop);
             let effect = if ok {
                 FILE_DRAG_ACTIVE.store(true, Ordering::SeqCst);
                 DROPEFFECT_COPY
@@ -303,14 +303,13 @@ mod imp {
         }
 
         fn hide(&mut self) {
-            if let Some(hwnd) = self.hwnd {
-                if self.visible {
+            if let Some(hwnd) = self.hwnd
+                && self.visible {
                     unsafe {
                         let _ = ShowWindow(hwnd, SW_HIDE);
                     }
                     self.visible = false;
                 }
-            }
         }
     }
 

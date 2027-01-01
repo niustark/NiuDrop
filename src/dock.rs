@@ -76,11 +76,10 @@ unsafe extern "system" fn main_wnd_proc(
     }
     unsafe {
         let old_proc: WNDPROC = std::mem::transmute::<isize, WNDPROC>(old);
-        if msg == WM_NCHITTEST {
-            if let Some(code) = main_edge_hit_test(hwnd, lparam) {
+        if msg == WM_NCHITTEST
+            && let Some(code) = main_edge_hit_test(hwnd, lparam) {
                 return code;
             }
-        }
         CallWindowProcW(old_proc, hwnd, msg, wparam, lparam)
     }
 }
@@ -131,15 +130,13 @@ fn screen_layouts_cell() -> &'static std::sync::Mutex<ScreenLayouts> {
                 let num = |name: &str| o.get(name).and_then(|v| v.as_i64()).map(|n| n as i32);
                 if let (Some(x), Some(y), Some(cw), Some(ch)) =
                     (num("x"), num("y"), num("cw"), num("ch"))
-                {
-                    if cw >= 200 && ch >= 200 && cw <= 4000 && ch <= 4000 {
+                    && cw >= 200 && ch >= 200 && cw <= 4000 && ch <= 4000 {
                         // 旧版默认逻辑尺寸 480×720 视为「未记忆」：升级后按新默认 720×720 居中打开一次
                         if cw == 480 && ch == 720 {
                             continue;
                         }
                         map.insert(key, ScreenLayout { x, y, cw, ch });
                     }
-                }
             }
         }
         std::sync::Mutex::new(map)
@@ -473,8 +470,8 @@ pub(crate) fn initial_display_id(_saved: Option<[i32; 4]>) -> Option<gpui::Displ
 /// 老格式或没有记录时直接按默认 480×720（GPUI 会按目标屏 DPI 放大）。
 #[cfg(windows)]
 pub(crate) fn main_start_bounds(saved: Option<[i32; 4]>) -> (f32, f32, f32, f32) {
-    if let Some(mon) = target_monitor_for_saved(saved) {
-        if let Some((work, scale)) = monitor_work_area(mon) {
+    if let Some(mon) = target_monitor_for_saved(saved)
+        && let Some((work, scale)) = monitor_work_area(mon) {
             if let Some(layout) = remembered_screen_layout(mon) {
                 return (
                     layout.x as f32 / scale,
@@ -491,7 +488,6 @@ pub(crate) fn main_start_bounds(saved: Option<[i32; 4]>) -> (f32, f32, f32, f32)
             let y = work_t + ((work_h - MAIN_H) / 2.0).max(0.0);
             return (x, y, MAIN_W, MAIN_H);
         }
-    }
     let (x, y) = crate::floatwin::winfloat::initial_main_pos();
     (x, y, MAIN_W, MAIN_H)
 }
@@ -600,8 +596,8 @@ pub(crate) fn restore_initial_main_layout(window: &Window, above_float: bool) {
         return;
     };
     let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-    if let Some(layout) = remembered_screen_layout(mon) {
-        if let Some([x, y, w, h]) = layout_outer_rect(hwnd, layout, mon) {
+    if let Some(layout) = remembered_screen_layout(mon)
+        && let Some([x, y, w, h]) = layout_outer_rect(hwnd, layout, mon) {
             unsafe {
                 SetWindowPos(
                     hwnd,
@@ -615,7 +611,6 @@ pub(crate) fn restore_initial_main_layout(window: &Window, above_float: bool) {
             }
             return;
         }
-    }
     dock_edge_default(window, above_float);
 }
 

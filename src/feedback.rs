@@ -10,12 +10,14 @@ use std::sync::mpsc::Sender;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::data_dir;
+use crate::net;
 
 pub(crate) const FEEDBACK_HOST: &str = "fb-niudrop.9niu.top";
-pub(crate) const CATEGORIES: [(&str, &str); 5] = [
-    ("xiaomi", "小米互传"),
-    ("huawei", "华为分享"),
-    ("oppo", "互传联盟"),
+pub(crate) const CATEGORIES: [(&str, &str); 6] = [
+    crate::protocol::PROTOCOLS[0],
+    crate::protocol::PROTOCOLS[1],
+    crate::protocol::PROTOCOLS[2],
+    crate::protocol::PROTOCOLS[3],
     ("ui", "界面"),
     ("other", "其他"),
 ];
@@ -78,11 +80,14 @@ pub(crate) struct FeedbackReply {
 }
 
 pub(crate) fn category_label(v: &str) -> &'static str {
-    CATEGORIES
-        .iter()
-        .find(|(k, _)| *k == v)
-        .map(|(_, l)| *l)
-        .unwrap_or("其他")
+    if let Some(label) = crate::protocol::label(v) {
+        return label;
+    }
+    match v {
+        "ui" => "界面",
+        "other" => "其他",
+        _ => "其他",
+    }
 }
 
 pub(crate) fn status_label(v: &str) -> &'static str {
@@ -354,7 +359,7 @@ fn device_fingerprint() -> Option<String> {
             if ret != ERROR_BUFFER_OVERFLOW || size == 0 {
                 break;
             }
-            buf.resize((size as usize + 7) / 8, 0);
+            buf.resize((size as usize).div_ceil(8), 0);
         }
         if !ok {
             return None;
@@ -412,11 +417,14 @@ fn cached_device_id() -> Option<String> {
 
 /// 各分类对应的引擎调试日志
 fn debug_log_name(category: &str) -> Option<&'static str> {
-    match category {
-        "xiaomi" => Some("xiaomi-debug.log"),
-        "huawei" => Some("hw-debug.log"),
-        "oppo" => Some("op-debug.log"),
-        _ => None,
+    if category == crate::protocol::XIAOMI {
+        Some("xiaomi-debug.log")
+    } else if category == crate::protocol::HUAWEI {
+        Some("hw-debug.log")
+    } else if category == crate::protocol::OPPO {
+        Some("op-debug.log")
+    } else {
+        None
     }
 }
 
@@ -518,17 +526,9 @@ fn redact_debug_log(raw: &str) -> String {
 /// 在独立线程中打开系统图片选择框并压缩图片，选完通过事件队列回传
 #[cfg(windows)]
 pub(crate) fn spawn_pick_images(tx: Sender<(u8, Value)>, owner: isize, remain: usize) {
-    std::thread::spawn(move || unsafe {
-        #[link(name = "ole32")]
-        unsafe extern "system" {
-            fn CoInitializeEx(pv_reserved: *const core::ffi::c_void, co_init: u32) -> i32;
-            fn CoUninitialize();
-        }
-        let hr = CoInitializeEx(std::ptr::null(), 0x2);
+    std::thread::spawn(move || {
+        let _com = crate::win_util::ComSta::init();
         let paths = pick_image_paths(owner);
-        if hr >= 0 {
-            CoUninitialize();
-        }
         if paths.is_empty() {
             let _ = tx.send((0, json!({"event": "fb_images_picked", "cancel": true})));
             return;
@@ -652,8 +652,7 @@ pub(crate) fn load_image(path: &str) -> Result<FeedbackImage, String> {
     })
 }
 
-/// 使用系统 WinHTTP 发送 HTTPS 请求，返回 (HTTP 状态码, 响应正文)
-#[cfg(windows)]
+/// 使用统一的 WinHTTP 封装发送 HTTPS 请求，返回 (HTTP 状态码, 响应正文)
 fn https_request(
     method: &str,
     host: &str,
@@ -661,114 +660,17 @@ fn https_request(
     headers: &str,
     body: Option<&[u8]>,
 ) -> Result<(u32, String), String> {
-    use windows_sys::Win32::Networking::WinHttp::{
-        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
-        WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest, WinHttpSetTimeouts,
-    };
-    struct Handle(*mut core::ffi::c_void);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { WinHttpCloseHandle(self.0) };
-            }
-        }
-    }
-    let agent = wide("NiuDrop");
-    let host_w = wide(host);
-    let path_w = wide(path);
-    let verb = wide(method);
-    let headers_w = wide(headers);
-    let (body_ptr, body_len) = match body {
-        Some(b) if !b.is_empty() => (b.as_ptr() as *const core::ffi::c_void, b.len() as u32),
-        _ => (std::ptr::null(), 0),
-    };
-    unsafe {
-        let session = Handle(WinHttpOpen(
-            agent.as_ptr(),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-        ));
-        if session.0.is_null() {
-            return Err("无法初始化网络".into());
-        }
-        let _ = WinHttpSetTimeouts(session.0, 5000, 5000, 8000, 12000);
-        let connect = Handle(WinHttpConnect(session.0, host_w.as_ptr(), 443, 0));
-        if connect.0.is_null() {
-            return Err("无法连接反馈服务器".into());
-        }
-        let request = Handle(WinHttpOpenRequest(
-            connect.0,
-            verb.as_ptr(),
-            path_w.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ));
-        if request.0.is_null() {
-            return Err("无法创建请求".into());
-        }
-        if WinHttpSendRequest(
-            request.0,
-            headers_w.as_ptr(),
-            headers_w.len() as u32 - 1,
-            body_ptr,
-            body_len,
-            body_len,
-            0,
-        ) == 0
-            || WinHttpReceiveResponse(request.0, std::ptr::null_mut()) == 0
-        {
-            return Err("请求失败，请检查网络后重试".into());
-        }
-        let mut status = 0u32;
-        let mut len = std::mem::size_of::<u32>() as u32;
-        let _ = WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            std::ptr::null(),
-            &mut status as *mut _ as *mut core::ffi::c_void,
-            &mut len,
-            std::ptr::null_mut(),
-        );
-        let mut resp = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            let mut got = 0u32;
-            if WinHttpReadData(
-                request.0,
-                buf.as_mut_ptr() as *mut core::ffi::c_void,
-                buf.len() as u32,
-                &mut got,
-            ) == 0
-            {
-                break;
-            }
-            if got == 0 {
-                break;
-            }
-            resp.extend_from_slice(&buf[..got as usize]);
-            if resp.len() > 2 * 1024 * 1024 {
-                return Err("响应内容过大".into());
-            }
-        }
-        Ok((status, String::from_utf8_lossy(&resp).to_string()))
-    }
-}
-
-#[cfg(not(windows))]
-fn https_request(
-    _method: &str,
-    _host: &str,
-    _path: &str,
-    _headers: &str,
-    _body: Option<&[u8]>,
-) -> Result<(u32, String), String> {
-    Err("当前平台不支持".into())
+    let url = format!("https://{host}{path}");
+    let parts = net::parse_http_url(&url).ok_or_else(|| "反馈服务器地址无效".to_string())?;
+    let (status, resp) = net::request(
+        &parts,
+        method,
+        headers,
+        body,
+        net::Timeouts::API,
+        2 * 1024 * 1024,
+    )?;
+    Ok((status, String::from_utf8_lossy(&resp).into_owned()))
 }
 
 fn send_event(tx: &Sender<(u8, Value)>, v: Value) {
@@ -783,17 +685,28 @@ fn error_message(body: &Value, status: u32) -> String {
         .unwrap_or_else(|| format!("服务器返回 {status}"))
 }
 
+/// 一条待提交的反馈请求
+pub(crate) struct SubmitRequest {
+    pub request_id: String,
+    pub reply_key: String,
+    pub category: String,
+    pub description: String,
+    pub contact: String,
+    pub images: Vec<FeedbackImage>,
+    pub include_diag: bool,
+}
+
 /// 后台上传一条反馈
-pub(crate) fn spawn_submit(
-    tx: Sender<(u8, Value)>,
-    request_id: String,
-    reply_key: String,
-    category: String,
-    description: String,
-    contact: String,
-    images: Vec<FeedbackImage>,
-    include_diag: bool,
-) {
+pub(crate) fn spawn_submit(tx: Sender<(u8, Value)>, req: SubmitRequest) {
+    let SubmitRequest {
+        request_id,
+        reply_key,
+        category,
+        description,
+        contact,
+        images,
+        include_diag,
+    } = req;
     std::thread::spawn(move || {
         let diag = if include_diag { diagnostics_text() } else { String::new() };
         let debug_log = load_redacted_debug_log(&category);
@@ -898,6 +811,38 @@ pub(crate) fn spawn_sync(tx: Sender<(u8, Value)>, items: Vec<(String, String, i6
             }
         }
         send_event(&tx, json!({ "event": "fb_synced", "poll": poll, "results": results }));
+    });
+}
+
+/// 用户打开反馈详情后，向服务端回报已看到的管理员回复
+pub(crate) fn spawn_mark_read(
+    tx: Sender<(u8, Value)>,
+    request_id: String,
+    reply_key: String,
+    id: i64,
+    last_reply_id: i64,
+) {
+    std::thread::spawn(move || {
+        let payload = json!({ "schema": 1, "lastReplyId": last_reply_id });
+        let body = payload.to_string();
+        let headers = format!(
+            "User-Agent: NiuDrop\r\nContent-Type: application/json\r\nAuthorization: Bearer {reply_key}\r\nAccept: application/json\r\n"
+        );
+        let path = format!("/api/feedback/{id}/read");
+        let ok = matches!(
+            https_request("POST", FEEDBACK_HOST, &path, &headers, Some(body.as_bytes())),
+            Ok((status, _)) if (200..300).contains(&status)
+        );
+        send_event(
+            &tx,
+            json!({
+                "event": "fb_read_result",
+                "request_id": request_id,
+                "id": id,
+                "last_reply_id": last_reply_id,
+                "ok": ok,
+            }),
+        );
     });
 }
 

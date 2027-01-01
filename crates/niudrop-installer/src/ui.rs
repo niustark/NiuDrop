@@ -1,6 +1,4 @@
-use std::ffi::OsStr;
 use std::mem::size_of;
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,10 +17,7 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 
 use crate::fsops::Progress;
-
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-}
+use crate::util::wide;
 
 const BTN_OK: i32 = 1;
 const BTN_CANCEL: i32 = 2;

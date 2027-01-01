@@ -51,6 +51,7 @@ fn main() {
         ("XiaoMiShare.exe".into(), payload_dir.join("XiaoMiShare.exe")),
         ("HuaweiShare.exe".into(), payload_dir.join("HuaweiShare.exe")),
         ("OPPOshare.exe".into(), payload_dir.join("OPPOshare.exe")),
+        ("QuickShare.exe".into(), payload_dir.join("QuickShare.exe")),
         ("licenses/LICENSE".into(), repo_root.join("licenses/LICENSE")),
         ("licenses/LICENSE-GPL-3.0.txt".into(), repo_root.join("licenses/LICENSE-GPL-3.0.txt")),
         ("licenses/LICENSE.hyperclix.txt".into(), repo_root.join("licenses/LICENSE.hyperclix.txt")),

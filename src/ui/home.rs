@@ -3,7 +3,7 @@ use crate::*;
 use super::*;
 
 /// 彩蛋虚拟设备（按九宫格空位补齐，不参与真实发现与发送）
-const EASTER_PEERS: [(&str, &str, &'static str); 8] = [
+const EASTER_PEERS: [(&str, &str, &str); 8] = [
     ("小米 15 Ultra", "Xiaomi HyperOS", "xiaomi"),
     ("小米 Pad 7", "Xiaomi HyperOS Pad", "xiaomi"),
     ("华为 Mate 70 Pro", "HarmonyOS 5", "huawei"),
@@ -14,8 +14,38 @@ const EASTER_PEERS: [(&str, &str, &'static str); 8] = [
     ("vivo X200 Pro", "OriginOS 5", "oppo"),
 ];
 
+const RING_PERIOD: f32 = 6.0;
+const RING_BASE: f32 = 240.0;
+
+#[derive(Clone, Copy, Default)]
+struct RingGeo {
+    r: f32,
+    fade: f32,
+}
+
+/// 三圈扩散圆环当前时刻的半径与透明度
+fn ring_geos(elapsed: f32) -> [RingGeo; 3] {
+    let mut out = [RingGeo::default(); 3];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let raw = elapsed / RING_PERIOD + i as f32 / 3.0;
+        let t = raw.rem_euclid(1.0);
+        let eased = 1.0 - (1.0 - t).powf(2.2);
+        let diameter = RING_BASE * (0.12 + (1.35 - 0.12) * eased);
+        let fade = if t < 0.12 {
+            0.3 + 0.7 * (t / 0.12)
+        } else {
+            0.3 + 0.7 * (1.0 - (t - 0.12) / 0.88).max(0.0)
+        };
+        *slot = RingGeo {
+            r: diameter * 0.5,
+            fade,
+        };
+    }
+    out
+}
+
 impl NiuDrop {
-    pub(crate) fn home_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn home_page(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 雷达：同心圆 + 中央本机圆盘 + 环上设备节点（图标/名称/协议）
         let mut easter_snapshot = Vec::new();
         let peers_snapshot: &[PeerInfo] = if self.easter_devices && self.peers.len() < 8 {
@@ -78,6 +108,12 @@ impl NiuDrop {
         };
         let y_off = if update_prompt.is_some() { 48.0 } else { 0.0 };
         let radar_h = 400.0 + y_off;
+        static RING_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let elapsed = RING_START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f32();
+        let rings = ring_geos(elapsed);
         let mut radar = div()
             .relative()
             .w_full()
@@ -111,43 +147,29 @@ impl NiuDrop {
                     .h(px(240.))
                     // ShareDrop 风格：3 圈从本机向外扩散并渐隐的素色圆环（每圈相位差 2s，周期 6s）
                     .child({
-                        let elapsed = RADAR_START
-                            .get_or_init(std::time::Instant::now)
-                            .elapsed()
-                            .as_secs_f32();
-                        let period = 6.0_f32;
-                        let base = 240.0_f32;
                         let mut waves = div()
                             .absolute()
                             .left(px(0.))
                             .top(px(0.))
                             .w(px(240.))
                             .h(px(240.));
-                        for i in 0..3 {
-                            let t = (elapsed / period + i as f32 / 3.0).fract();
-                            let eased = 1.0 - (1.0 - t).powf(2.2);
-                            let d = base * (0.12 + (1.35 - 0.12) * eased);
-                            let fade = if t < 0.12 {
-                                0.3 + 0.7 * (t / 0.12)
-                            } else {
-                                0.3 + 0.7 * (1.0 - (t - 0.12) / 0.88).max(0.0)
-                            };
-                            waves = waves.child(
-                                div()
-                                    .absolute()
-                                    .left(px((base - d) * 0.5))
-                                    .top(px((base - d) * 0.5))
-                                    .w(px(d))
-                                    .h(px(d))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(rgb(0xeaeaee))
-                                    .opacity(fade.clamp(0.0, 1.0)),
-                            );
+                        for st in rings.iter() {
+                            let d = st.r * 2.0;
+                            let ring = div()
+                                .absolute()
+                                .left(px((240.0 - d) * 0.5))
+                                .top(px((240.0 - d) * 0.5))
+                                .w(px(d))
+                                .h(px(d))
+                                .rounded_full()
+                                .border(px(1.15))
+                                .border_color(rgb(0xeaeaee))
+                                .opacity(st.fade.clamp(0.0, 1.0));
+                            waves = waves.child(ring);
                         }
                         waves
                     })
-                    // 本机圆盘（静止），扩散圆环在其下层由中心向外扩散
+                    // 本机圆盘
                     .child(
                         div()
                             .w(px(74.))
@@ -185,7 +207,7 @@ impl NiuDrop {
                         div()
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(0x4a4a52))
+                            .text_color(rgb(TEXT_SOFT))
                             .child("本机"),
                     ),
             );
@@ -209,11 +231,7 @@ impl NiuDrop {
             let px_c = COLS[col];
             let py_c = ROWS[row];
             let kind = peer_kind(p);
-            let proto_label = match p.proto {
-                "huawei" => "华为分享",
-                "oppo" => "互传联盟",
-                _ => "小米互传",
-            };
+            let proto_label = protocol::label_or_unknown(p.proto);
             let peer_id = p.id.clone();
             let peer_name = p.name.clone();
             let peer_id_2 = p.id.clone();
@@ -260,7 +278,7 @@ impl NiuDrop {
                                     .w(px(16.))
                                     .h(px(16.))
                                     .rounded_full()
-                                    .bg(rgb(PRIMARY))
+                                    .bg(rgb(primary_fill()))
                                     .border_1()
                                     .border_color(rgb(WHITE))
                                     .flex()
@@ -269,7 +287,7 @@ impl NiuDrop {
                                     .child(
                                         div()
                                             .text_size(px(9.))
-                                            .text_color(rgb(WHITE))
+                                            .text_color(fixed_rgb(0xffffff))
                                             .child("★"),
                                     ),
                             )
@@ -478,7 +496,7 @@ impl NiuDrop {
                                 ),
                         )
                         .child(
-                            button_sized(("radar-upd-now", 0), &action, ButtonKind::Primary, 28., 16., 12.5)
+                            button_sized(("radar-upd-now", 0), action, ButtonKind::Primary, 28., 16., 12.5)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if this.upd.stage == 1 {
                                         this.cancel_update_download(cx);
@@ -620,7 +638,7 @@ impl NiuDrop {
                         ),
                 );
             } else {
-                let pct = if total > 0 { done * 100 / total } else { 0 };
+                let pct = done.saturating_mul(100).checked_div(total).unwrap_or(0);
                 let text = if speed > 0.0 {
                     format!(
                         "传输中：{} MB / {} MB ({}%) · {:.1} MB/s",
@@ -635,7 +653,7 @@ impl NiuDrop {
                 card = card.child(
                     div()
                         .text_size(px(12.))
-                        .text_color(rgb(0x3a3a40))
+                        .text_color(rgb(TEXT_BODY))
                         .child(text),
                 );
             }
@@ -649,7 +667,7 @@ impl NiuDrop {
                     .id("home-notice")
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .text_color(rgb(0x3a3a40))
+                    .text_color(rgb(TEXT_BODY))
                     .child(self.notice.clone())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.notice.clear();
@@ -674,7 +692,7 @@ impl NiuDrop {
                     .gap(px(2.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(rgb(0xdedee3))
+                    .border_color(rgb(BORDER_SUBTLE))
                     .bg(rgb(WHITE))
                     .p(px(2.))
                     .child(
@@ -739,7 +757,7 @@ impl NiuDrop {
                     .flex_row()
                     .items_center()
                     .gap(px(8.))
-                    .child(nav_svg(if is_recv { SVG_RECEIVED } else { SVG_SENT }, 14., 0x5a5a62))
+                    .child(nav_svg(if is_recv { SVG_RECEIVED } else { SVG_SENT }, 14., TEXT_SECONDARY))
                     .child(
                         div()
                             .flex_grow(1.)
@@ -748,7 +766,7 @@ impl NiuDrop {
                             .whitespace_nowrap()
                             .truncate()
                             .text_size(px(12.))
-                            .text_color(rgb(0x2c2c33))
+                            .text_color(rgb(PRIMARY))
                             .child(format!("{} · {}", h.peer, h.name)),
                     )
                     .child(

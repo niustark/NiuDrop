@@ -37,8 +37,8 @@ impl NiuDrop {
         fb::spawn_sync(self.tx.clone(), items, false);
     }
 
-    /// 后台每 2 分钟检查一次「已提交且未处理完成」的反馈状态；
-    /// 没有待跟进的反馈时不发任何请求。启动后首次检查会补上关闭期间错过的“处理完成”。
+    /// 后台每 30 秒检查一次「已提交且未处理完成」的反馈状态与回复；
+    /// 没有待跟进的反馈时不发任何请求。启动后首次检查会补上关闭期间错过的“处理完成”和新回复。
     pub(crate) fn poll_feedback_if_due(&mut self) {
         if self.fb_poll_pending {
             return;
@@ -54,7 +54,7 @@ impl NiuDrop {
         }
         if self
             .fb_poll_last
-            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120))
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(30))
         {
             return;
         }
@@ -74,6 +74,50 @@ impl NiuDrop {
         fb::spawn_sync(self.tx.clone(), items, true);
     }
 
+    /// 反馈详情已打开并展示出管理员回复时，向服务端上报这些回复已读
+    pub(crate) fn report_feedback_read(&mut self) {
+        if self.fb_view != 3 {
+            return;
+        }
+        let Some(req) = self.fb_selected.as_ref() else {
+            return;
+        };
+        let Some(rec) = self.fb_store.items.iter().find(|r| &r.request_id == req) else {
+            return;
+        };
+        let Some(id) = rec.id else {
+            return;
+        };
+        let Some(last_reply_id) = rec
+            .replies
+            .iter()
+            .filter(|r| r.author == "admin")
+            .map(|r| r.id)
+            .max()
+        else {
+            return;
+        };
+        if self.fb_read_sent.get(&id).copied().unwrap_or(0) >= last_reply_id {
+            return;
+        }
+        self.fb_read_sent.insert(id, last_reply_id);
+        fb::spawn_mark_read(
+            self.tx.clone(),
+            rec.request_id.clone(),
+            rec.reply_key.clone(),
+            id,
+            last_reply_id,
+        );
+    }
+
+    pub(crate) fn on_fb_read_result(&mut self, v: &Value) {
+        if !v["ok"].as_bool().unwrap_or(false)
+            && let (Some(id), Some(last)) = (v["id"].as_i64(), v["last_reply_id"].as_i64())
+                && self.fb_read_sent.get(&id).copied() == Some(last) {
+                    self.fb_read_sent.remove(&id);
+                }
+    }
+
     /// 点击“反馈处理完成”通知后，打开对应反馈详情。
     pub(crate) fn open_feedback_by_id(&mut self, id: i64, cx: &mut Context<Self>) {
         self.fb_store = fb::load_store();
@@ -91,6 +135,7 @@ impl NiuDrop {
         self.fb_msg.clear();
         self.fb_busy = false;
         self.fb_reply_edit.update(cx, |e, _| e.reset(String::new()));
+        self.report_feedback_read();
         cx.notify();
     }
 
@@ -109,7 +154,18 @@ impl NiuDrop {
         fb::save_store(&self.fb_store);
         self.fb_busy = true;
         self.fb_msg = "正在重新提交…".into();
-        fb::spawn_submit(self.tx.clone(), req_id, key, cat, desc, contact, images, true);
+        fb::spawn_submit(
+            self.tx.clone(),
+            fb::SubmitRequest {
+                request_id: req_id,
+                reply_key: key,
+                category: cat,
+                description: desc,
+                contact,
+                images,
+                include_diag: true,
+            },
+        );
         cx.notify();
     }
 
@@ -134,11 +190,10 @@ impl NiuDrop {
         }
         if let Some(arr) = v["images"].as_array() {
             for item in arr {
-                if let Ok(im) = serde_json::from_value::<fb::FeedbackImage>(item.clone()) {
-                    if self.fb_images.len() < 3 {
+                if let Ok(im) = serde_json::from_value::<fb::FeedbackImage>(item.clone())
+                    && self.fb_images.len() < 3 {
                         self.fb_images.push(im);
                     }
-                }
             }
         }
         let mut errors: Vec<String> = v["errors"]
@@ -177,10 +232,9 @@ impl NiuDrop {
         fb::save_store(&self.fb_store);
         self.fb_busy = false;
         if ok {
-            let id = v["id"].as_i64().unwrap_or(0);
             // 提交成功后从当前时刻起按 2 分钟周期检查处理进度
             self.fb_poll_last = Some(std::time::Instant::now());
-            self.fb_msg = format!("已提交，反馈编号 #{id}");
+            self.fb_msg = "已提交，感谢反馈".into();
         } else {
             self.fb_msg = format!("提交失败：{msg}（已保存，可在“我的反馈”重试）");
         }
@@ -197,6 +251,7 @@ impl NiuDrop {
         };
         let mut removed: Vec<String> = Vec::new();
         let mut newly_resolved: Vec<i64> = Vec::new();
+        let mut newly_replied: Vec<(i64, String)> = Vec::new();
         for r in results {
             let req = r["request_id"].as_str().unwrap_or_default();
             if r["deleted"].as_bool().unwrap_or(false) {
@@ -209,18 +264,24 @@ impl NiuDrop {
             if r["ok"].as_bool().unwrap_or(false) {
                 let old_status = rec.status.clone();
                 let new_status = r["status"].as_str().unwrap_or("open").to_string();
-                if poll && old_status != "resolved" && new_status == "resolved" {
-                    if let Some(id) = rec.id {
+                let old_last_admin_reply = rec
+                    .replies
+                    .iter()
+                    .filter(|x| x.author == "admin")
+                    .map(|x| x.id)
+                    .max()
+                    .unwrap_or(0);
+                if poll && old_status != "resolved" && new_status == "resolved"
+                    && let Some(id) = rec.id {
                         newly_resolved.push(id);
                     }
-                }
                 rec.status = new_status;
                 rec.viewed_at = r["viewed_at"].as_i64().unwrap_or(0);
                 rec.processing_at = r["processing_at"].as_i64().unwrap_or(0);
                 rec.resolved_at = r["resolved_at"].as_i64().unwrap_or(0);
                 rec.error.clear();
                 if let Some(arr) = r["replies"].as_array() {
-                    rec.replies = arr
+                    let new_replies: Vec<fb::FeedbackReply> = arr
                         .iter()
                         .map(|x| fb::FeedbackReply {
                             id: x["id"].as_i64().unwrap_or(0),
@@ -229,6 +290,17 @@ impl NiuDrop {
                             created_at: x["created_at"].as_i64().unwrap_or(0),
                         })
                         .collect();
+                    if poll
+                        && let (Some(id), Some(reply)) = (
+                            rec.id,
+                            new_replies
+                                .iter()
+                                .filter(|x| x.author == "admin" && x.id > old_last_admin_reply)
+                                .max_by_key(|x| x.id),
+                        ) {
+                            newly_replied.push((id, reply.body.clone()));
+                        }
+                    rec.replies = new_replies;
                 }
             }
         }
@@ -246,6 +318,9 @@ impl NiuDrop {
             }
         }
         fb::save_store(&self.fb_store);
+        if self.fb_view == 3 {
+            self.report_feedback_read();
+        }
         if self.fb_msg == "正在刷新…" {
             self.fb_msg.clear();
         }
@@ -260,6 +335,24 @@ impl NiuDrop {
                     format!("你的 {count} 条反馈已处理完成，点击查看详情")
                 };
                 tray::notify_feedback_resolved(id, "NiuDrop 反馈已处理完成", &body);
+            }
+        }
+        if !newly_replied.is_empty() {
+            #[cfg(windows)]
+            {
+                let (id, text) = &newly_replied[0];
+                let preview: String = text
+                    .chars()
+                    .take(60)
+                    .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+                    .collect();
+                let preview = preview.trim();
+                let body = if preview.is_empty() {
+                    "开发者回复了你的反馈，点击查看详情".to_string()
+                } else {
+                    format!("开发者回复：{preview}，点击查看详情")
+                };
+                tray::notify_feedback_reply(*id, "NiuDrop 反馈有新回复", &body);
             }
         }
         cx.notify();
@@ -306,13 +399,15 @@ impl NiuDrop {
         self.fb_msg = "正在提交…".into();
         fb::spawn_submit(
             self.tx.clone(),
-            req_id,
-            key,
-            category,
-            desc,
-            contact,
-            images,
-            self.fb_diag_on,
+            fb::SubmitRequest {
+                request_id: req_id,
+                reply_key: key,
+                category,
+                description: desc,
+                contact,
+                images,
+                include_diag: self.fb_diag_on,
+            },
         );
         cx.notify();
     }
@@ -332,7 +427,7 @@ impl NiuDrop {
             .justify_center()
             .text_size(px(17.))
             .text_color(rgb(MUTED))
-            .hover(|d| d.bg(rgb(0xf0f0f2)))
+            .hover(|d| d.bg(rgb(SURFACE_HOVER)))
             .child("×")
             .on_click(cx.listener(|this, _, _, cx| {
                 if !this.fb_busy {
@@ -417,12 +512,12 @@ impl NiuDrop {
                         .px(px(12.))
                         .rounded(px(9.))
                         .border_1()
-                        .border_color(rgb(if active { 0x5ed6a6 } else { 0xdedee3 }))
-                        .bg(rgb(if active { 0xeaf6f0 } else { WHITE }))
+                        .border_color(rgb(if active { SUCCESS_BRIGHT } else { BORDER_SUBTLE }))
+                        .bg(rgb(if active { SUCCESS_BG } else { WHITE }))
                         .flex()
                         .items_center()
                         .text_size(px(13.))
-                        .text_color(rgb(if active { 0x2f8f6b } else { 0x3a3a40 }))
+                        .text_color(rgb(if active { SUCCESS } else { TEXT_BODY }))
                         .child(*label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.fb_category = (*val).to_string();
@@ -454,11 +549,11 @@ impl NiuDrop {
                         .h(px(30.))
                         .px(px(10.))
                         .rounded(px(7.))
-                        .bg(rgb(0xf1f1f5))
+                        .bg(rgb(SURFACE_NEUTRAL))
                         .flex()
                         .items_center()
                         .gap(px(5.))
-                        .child(div().text_size(px(12.)).text_color(rgb(0x3a3a40)).child(name))
+                        .child(div().text_size(px(12.)).text_color(rgb(TEXT_BODY)).child(name))
                         .child(
                             div()
                                 .id(("fb-img-x", idx))
@@ -494,7 +589,7 @@ impl NiuDrop {
                         .flex()
                         .flex_col()
                         .gap(px(5.))
-                        .child(div().text_size(px(13.5)).text_color(rgb(0x3a3a40)).child("分类"))
+                        .child(div().text_size(px(13.5)).text_color(rgb(TEXT_BODY)).child("分类"))
                         .child(cat_row),
                 )
                 .child(
@@ -505,7 +600,7 @@ impl NiuDrop {
                         .child(
                             div()
                             .text_size(px(13.5))
-                            .text_color(rgb(0x3a3a40))
+                            .text_color(rgb(TEXT_BODY))
                             .child("问题描述"),
                         )
                         .child(div().w_full().child(self.fb_desc_edit.clone()))
@@ -531,7 +626,7 @@ impl NiuDrop {
                                 .child(
                                     div()
                                         .text_size(px(13.5))
-                                        .text_color(rgb(0x3a3a40))
+                                        .text_color(rgb(TEXT_BODY))
                                         .child("截图（可选，最多 3 张）"),
                                 )
                                 .child(shot_row),
@@ -545,7 +640,7 @@ impl NiuDrop {
                                 .child(
                                     div()
                                         .text_size(px(13.5))
-                                        .text_color(rgb(0x3a3a40))
+                                        .text_color(rgb(TEXT_BODY))
                                         .child("联系方式（可选）"),
                                 )
                                 .child(
@@ -576,7 +671,7 @@ impl NiuDrop {
                             div()
                                 .flex_grow(1.)
                                 .text_size(px(12.5))
-                                .text_color(rgb(0x5a5a62))
+                                .text_color(rgb(TEXT_SECONDARY))
                                 .child("附带运行环境诊断（版本号、系统版本；不含设备名和 IP）"),
                         ),
                 );
@@ -585,7 +680,7 @@ impl NiuDrop {
                     div()
                         .w_full()
                         .rounded(px(8.))
-                        .bg(rgb(0xf7f7f9))
+                        .bg(rgb(SURFACE_SOFT))
                         .px(px(12.))
                         .py(px(7.))
                         .text_size(px(11.5))
@@ -602,18 +697,18 @@ impl NiuDrop {
                 .rounded(px(9.))
                 .border_1()
                 .border_color(rgb(if preview_open { 0xcfe6da } else { 0xe3e3e8 }))
-                .bg(rgb(if preview_open { 0xf0f8f4 } else { 0xf7f7f9 }))
+                .bg(rgb(if preview_open { 0xf0f8f4 } else { SURFACE_SOFT }))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(8.))
-                .child(nav_svg(SVG_EYE, 17., 0x5a5a62))
+                .child(nav_svg(SVG_EYE, 17., TEXT_SECONDARY))
                 .child(
                     div()
                         .flex_grow(1.)
                         .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0x3a3a40))
+                        .text_color(rgb(TEXT_BODY))
                         .child("查看要发送的内容"),
                 )
                 .child(
@@ -646,7 +741,7 @@ impl NiuDrop {
                                 .rounded(px(9.))
                                 .border_1()
                                 .border_color(rgb(0xe7e7ec))
-                                .bg(rgb(0xf7f7f9))
+                                .bg(rgb(SURFACE_SOFT))
                                 .px(px(12.))
                                 .py(px(9.))
                                 .child(
@@ -654,7 +749,7 @@ impl NiuDrop {
                                         .w_full()
                                         .text_size(px(11.5))
                                         .line_height(px(18.))
-                                        .text_color(rgb(0x4a4a52))
+                                        .text_color(rgb(TEXT_SOFT))
                                         .whitespace_normal()
                                         .child(preview_text),
                                 ),
@@ -667,7 +762,7 @@ impl NiuDrop {
                 card = card.child(
                     div()
                         .text_size(px(12.))
-                        .text_color(rgb(0x2f8f6b))
+                        .text_color(rgb(SUCCESS))
                         .child(msg),
                 );
             }
@@ -683,7 +778,7 @@ impl NiuDrop {
                             .id("fb-open-list")
                             .cursor_pointer()
                             .text_size(px(13.))
-                            .text_color(rgb(0x1a73e8))
+                            .text_color(rgb(LINK))
                             .child("查看我的反馈")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_feedback_list(cx);
@@ -727,7 +822,7 @@ impl NiuDrop {
             let items = self.fb_store.items.clone();
             card = card.child(header);
             if !msg.is_empty() {
-                card = card.child(div().text_size(px(12.)).text_color(rgb(0x2f8f6b)).child(msg));
+                card = card.child(div().text_size(px(12.)).text_color(rgb(SUCCESS)).child(msg));
             }
             if items.is_empty() {
                 card = card.child(
@@ -800,21 +895,21 @@ impl NiuDrop {
                                 .child(
                                     div()
                                         .text_size(px(11.))
-                                        .text_color(rgb(if done_status { 0x2f8f6b } else { MUTED }))
+                                        .text_color(rgb(if done_status { SUCCESS } else { MUTED }))
                                         .child(status),
                                 )
                                 .child(div().flex_grow(1.))
                                 .child(
                                     div()
                                         .text_size(px(11.5))
-                                        .text_color(rgb(0x1a73e8))
+                                        .text_color(rgb(LINK))
                                         .child("查看详情 ›"),
                                 ),
                         )
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .text_color(rgb(0x5a5a62))
+                                .text_color(rgb(TEXT_SECONDARY))
                                 .overflow_hidden()
                                 .truncate()
                                 .child(desc),
@@ -829,7 +924,7 @@ impl NiuDrop {
                                 .child(
                                     div()
                                         .text_size(px(11.5))
-                                        .text_color(rgb(0xc0392b))
+                                        .text_color(rgb(DANGER))
                                         .child(if rec.error.is_empty() {
                                             "等待发送".to_string()
                                         } else {
@@ -856,13 +951,14 @@ impl NiuDrop {
                             this.fb_busy = false;
                             this.fb_reply_edit.update(cx, |e, _| e.reset(String::new()));
                             this.spawn_feedback_sync();
+                            this.report_feedback_read();
                             cx.notify();
                         }));
                         if let Some(r) = last_reply {
                             row = row.child(
                                 div()
                                     .text_size(px(11.5))
-                                    .text_color(rgb(0x2f8f6b))
+                                    .text_color(rgb(SUCCESS))
                                     .overflow_hidden()
                                     .truncate()
                                     .child(format!("开发者回复：{r}")),
@@ -930,7 +1026,7 @@ impl NiuDrop {
                         div()
                             .w_full()
                             .rounded(px(10.))
-                            .bg(rgb(0xf7f7f9))
+                            .bg(rgb(SURFACE_SOFT))
                             .px(px(14.))
                             .py(px(12.))
                             .text_size(px(13.5))
@@ -972,14 +1068,14 @@ impl NiuDrop {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(rgb(if admin { 0x2f8f6b } else { MUTED }))
+                                    .text_color(rgb(if admin { SUCCESS } else { MUTED }))
                                     .child(if admin { "NiuDrop 开发者" } else { "我" }),
                             )
                             .child(
                                 div()
                                     .w_full()
                                     .rounded(px(8.))
-                                    .bg(rgb(if admin { 0xeaf6f0 } else { 0xf1f1f5 }))
+                                    .bg(rgb(if admin { SUCCESS_BG } else { SURFACE_NEUTRAL }))
                                     .px(px(12.))
                                     .py(px(8.))
                                     .text_size(px(13.))
@@ -990,7 +1086,7 @@ impl NiuDrop {
                 }
                 card = card.child(replies_box);
                 if !msg.is_empty() {
-                    card = card.child(div().text_size(px(12.)).text_color(rgb(0x2f8f6b)).child(msg));
+                    card = card.child(div().text_size(px(12.)).text_color(rgb(SUCCESS)).child(msg));
                 }
                 if let Some(id) = rec.id {
                     let req = rec.request_id.clone();
@@ -1045,7 +1141,7 @@ impl NiuDrop {
                                 div()
                                     .flex_grow(1.)
                                     .text_size(px(11.5))
-                                    .text_color(rgb(0xc0392b))
+                                    .text_color(rgb(DANGER))
                                     .child(if rec.error.is_empty() {
                                         "这条反馈还没有发送成功".to_string()
                                     } else {
@@ -1091,7 +1187,7 @@ impl NiuDrop {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::rgba(0x1b1b1f59))
+            .bg(modal_overlay())
             .child(card)
             .into_any_element()
     }
@@ -1112,27 +1208,27 @@ fn feedback_timeline_element(rec: &fb::FeedbackLocal) -> gpui::AnyElement {
         .flex_row()
         .items_start()
         .rounded(px(10.))
-        .bg(rgb(0xf7f7f9))
+        .bg(rgb(SURFACE_SOFT))
         .px(px(6.))
         .py(px(8.));
     for i in 0..4 {
         let (label, at, done) = steps[i];
         let next_done = i < 3 && steps[i + 1].2;
         let left_color = if i == 0 {
-            0xf7f7f9
+            SURFACE_SOFT
         } else if done {
-            0x5ed6a6
+            SUCCESS_BRIGHT
         } else {
             0xe1e1e6
         };
         let right_color = if i == 3 {
-            0xf7f7f9
+            SURFACE_SOFT
         } else if next_done {
-            0x5ed6a6
+            SUCCESS_BRIGHT
         } else {
             0xe1e1e6
         };
-        let dot_color = if done { 0x5ed6a6 } else { 0xd9d9d9 };
+        let dot_color = if done { SUCCESS_BRIGHT } else { 0xd9d9d9 };
         let time = if done {
             fb::fmt_short_ts(at)
         } else {
@@ -1168,7 +1264,7 @@ fn feedback_timeline_element(rec: &fb::FeedbackLocal) -> gpui::AnyElement {
                     div()
                         .text_size(px(10.))
                         .whitespace_nowrap()
-                        .text_color(rgb(if done { 0x3a3a40 } else { 0x9a9aa2 }))
+                        .text_color(rgb(if done { TEXT_BODY } else { 0x9a9aa2 }))
                         .child(label),
                 ),
             )

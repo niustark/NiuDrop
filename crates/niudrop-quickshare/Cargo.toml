@@ -1,0 +1,54 @@
+[package]
+name = "niudrop-quickshare"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "QuickShare"
+path = "src/main.rs"
+
+[lib]
+name = "quickshare_core"
+path = "src/lib.rs"
+
+[dependencies]
+aes = "0.8"
+anyhow = "1.0"
+base64.workspace = true
+block-padding = "0.3"
+bytes = "1.10"
+cbc = { version = "0.1", features = ["alloc"] }
+directories = "6.0"
+hex.workspace = true
+hkdf = "0.12"
+hmac = "0.12"
+if-addrs = "0.13"
+log = "0.4"
+mdns-sd = "0.13"
+mime_guess = "2.0"
+num-bigint = "0.4"
+once_cell = "1.20"
+p256 = { version = "0.13", features = ["ecdh"] }
+prost = "0.14"
+rand = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio.workspace = true
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
+    "Win32_System_Com",
+] }
+
+[build-dependencies]
+prost-build = "0.14"
+protoc-bin-vendored = "3.3"
+
+[dev-dependencies]
+tempfile.workspace = true

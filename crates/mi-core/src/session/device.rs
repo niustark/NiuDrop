@@ -17,7 +17,6 @@ pub(super) fn physical_device(
     supported_medium: u64,
     wifi: Option<&WifiCapabilities>,
 ) -> PhysicalDevice {
-    let supported_medium = supported_medium;
     PhysicalDevice {
         short_id: Some(account.short_id().into_bytes()),
         version: Some(1),
